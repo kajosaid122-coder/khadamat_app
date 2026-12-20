@@ -1,0 +1,4530 @@
+﻿=== FILE: pubspec.yaml ===
+
+name: khadamat
+description: Khadamat - equipment rental and craftsmen hiring.
+publish_to: none
+version: 1.3.0+4
+
+environment:
+  sdk: ">=3.3.0 <4.0.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+  flutter_localizations:
+    sdk: flutter
+
+  provider: ^6.1.2
+  firebase_core: ^3.6.0
+  firebase_auth: ^5.3.1
+  cloud_firestore: ^5.4.4
+  firebase_app_check: ^0.3.1+3
+  image_picker: ^1.1.2
+  url_launcher: ^6.3.0
+  shared_preferences: ^2.3.2
+  flutter_animate: ^4.5.0
+  google_fonts: ^6.2.1
+  flutter_native_splash: ^2.4.1
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+
+  flutter_lints: ^4.0.0
+
+flutter:
+  uses-material-design: true
+
+  assets:
+    - assets/images/
+
+flutter_native_splash:
+  color: "#0A1A33"
+  image: assets/images/logo.png
+  android_12:
+    color: "#0A1A33"
+    image: assets/images/logo.png
+
+=== FILE: firebase.json ===
+{
+  "firestore": { "rules": "firestore.rules" }
+}
+
+=== FILE: firestore.rules ===
+rules_version = '2';
+
+// FREE MODE (Spark plan): no Cloud Functions, no Cloud Storage.
+// Every money rule is enforced here. The 3% fee (min 1 EGP) is re-computed by
+// these rules, so a modified app cannot create a deal with a smaller fee.
+// The Blaze (Cloud Functions) version is kept in later/firestore.blaze.rules.
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function verified() {
+      return signedIn() && request.auth.token.email_verified == true;
+    }
+
+    // Admin = account that carries the `admin` custom claim (tools/set_admin.js).
+    function isAdmin() {
+      return verified() && request.auth.token.admin == true;
+    }
+
+    function isString(v, min, max) {
+      return v is string && v.size() >= min && v.size() <= max;
+    }
+
+    function hasContactInfo(t) {
+      return t.matches('[\\s\\S]*[0-9ظ -ظ©]{6,}[\\s\\S]*')
+          || t.matches('[\\s\\S]*@[\\s\\S]*')
+          || t.lower().matches('[\\s\\S]*(http|www\\.|wa\\.me|t\\.me)[\\s\\S]*');
+    }
+
+    // 3% of the price, rounded, minimum 100 piasters. Integer maths only.
+    function feeOf(p) {
+      let f = math.floor((p * 3 + 50) / 100);
+      return f < 100 ? 100 : f;
+    }
+
+    // â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ listings â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+    match /listings/{id} {
+      allow read: if signedIn();
+
+      allow create: if verified()
+        && request.resource.data.keys().hasOnly([
+             'ownerId','ownerName','title','category','type',
+             'description','price','unit','imageB64','createdAt'])
+        && request.resource.data.ownerId == request.auth.uid
+        && isString(request.resource.data.ownerName, 0, 60)
+        && isString(request.resource.data.title, 1, 80)
+        && isString(request.resource.data.description, 0, 1000)
+        && !hasContactInfo(request.resource.data.ownerName)
+        && !hasContactInfo(request.resource.data.title)
+        && !hasContactInfo(request.resource.data.description)
+        && request.resource.data.category in [
+             'طھظƒظٹظٹظپ','ط³ط¨ط§ظƒط©','ظƒظ‡ط±ط¨ط§ط،','ظ†ط¬ط§ط±ط©','ط¨ظ„ط§ط· ظˆط³ظٹط±ط§ظ…ظٹظƒ',
+             'ط£ط¯ظˆط§طھ طµط­ظٹط©','ظ…ط¹ط¯ط§طھ','ط£ط®ط±ظ‰']
+        && request.resource.data.type in ['craftsman','equipment']
+        && request.resource.data.unit in ['ظٹظˆظ…','ط³ط§ط¹ط©','ظ…ط´ظˆط§ط±']
+        && request.resource.data.price is number
+        && request.resource.data.price > 0
+        && request.resource.data.price <= 1000000
+        && isString(request.resource.data.imageB64, 100, 210000)
+        && request.resource.data.createdAt == request.time;
+
+      allow update: if verified()
+        && resource.data.ownerId == request.auth.uid
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['title','description','price','unit','category'])
+        && isString(request.resource.data.title, 1, 80)
+        && isString(request.resource.data.description, 0, 1000)
+        && !hasContactInfo(request.resource.data.title)
+        && !hasContactInfo(request.resource.data.description)
+        && request.resource.data.category in [
+             'طھظƒظٹظٹظپ','ط³ط¨ط§ظƒط©','ظƒظ‡ط±ط¨ط§ط،','ظ†ط¬ط§ط±ط©','ط¨ظ„ط§ط· ظˆط³ظٹط±ط§ظ…ظٹظƒ',
+             'ط£ط¯ظˆط§طھ طµط­ظٹط©','ظ…ط¹ط¯ط§طھ','ط£ط®ط±ظ‰']
+        && request.resource.data.unit in ['ظٹظˆظ…','ط³ط§ط¹ط©','ظ…ط´ظˆط§ط±']
+        && request.resource.data.price is number
+        && request.resource.data.price > 0
+        && request.resource.data.price <= 1000000;
+
+      allow delete: if signedIn() && resource.data.ownerId == request.auth.uid;
+    }
+
+    // â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ private phone numbers â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+    match /userContacts/{uid} {
+      allow read: if signedIn() && (request.auth.uid == uid || isAdmin());
+      allow create, update: if verified() && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['phone','updatedAt'])
+        && request.resource.data.phone is string
+        && request.resource.data.phone.matches('^01[0125][0-9]{8}$');
+      allow delete: if false;
+    }
+
+    // â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ chats â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+    match /chats/{chatId} {
+      allow read: if signedIn() && request.auth.uid in resource.data.members;
+
+      allow create: if verified()
+        && request.resource.data.keys().hasOnly([
+             'members','listingId','listingTitle','names','last','updatedAt'])
+        && request.resource.data.members.size() == 2
+        && request.auth.uid in request.resource.data.members
+        && isString(request.resource.data.listingId, 1, 100)
+        && exists(/databases/$(database)/documents/listings/$(request.resource.data.listingId))
+        && request.resource.data.members.hasAll([
+             request.auth.uid,
+             get(/databases/$(database)/documents/listings/$(request.resource.data.listingId)).data.ownerId])
+        && get(/databases/$(database)/documents/listings/$(request.resource.data.listingId)).data.ownerId != request.auth.uid
+        && isString(request.resource.data.listingTitle, 0, 80)
+        && request.resource.data.names is map
+        && request.resource.data.names.size() == 2
+        && isString(request.resource.data.names[request.resource.data.members[0]], 0, 60)
+        && isString(request.resource.data.names[request.resource.data.members[1]], 0, 60)
+        && isString(request.resource.data.last, 0, 100)
+        && request.resource.data.updatedAt == request.time;
+
+      allow update: if verified()
+        && request.auth.uid in resource.data.members
+        && request.resource.data.members.toSet() == resource.data.members.toSet()
+        && request.resource.data.listingId == resource.data.listingId
+        && request.resource.data.keys().hasOnly(resource.data.keys())
+        && isString(request.resource.data.listingTitle, 0, 80)
+        && request.resource.data.names is map
+        && request.resource.data.names.size() == 2
+        && isString(request.resource.data.names[request.resource.data.members[0]], 0, 60)
+        && isString(request.resource.data.names[request.resource.data.members[1]], 0, 60)
+        && isString(request.resource.data.last, 0, 100)
+        && request.resource.data.updatedAt == request.time;
+
+      allow delete: if false;
+
+      match /messages/{msgId} {
+        allow read: if signedIn()
+          && request.auth.uid in get(/databases/$(database)/documents/chats/$(chatId)).data.members;
+
+        allow create: if verified()
+          && request.auth.uid in getAfter(/databases/$(database)/documents/chats/$(chatId)).data.members
+          && request.resource.data.keys().hasOnly(['from','text','at'])
+          && request.resource.data.from == request.auth.uid
+          && isString(request.resource.data.text, 1, 1000)
+          && !hasContactInfo(request.resource.data.text)
+          && request.resource.data.at == request.time;
+
+        allow update, delete: if false;
+      }
+    }
+
+    // â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ deals â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+    function dealCreateOk(d) {
+      let chat = get(/databases/$(database)/documents/chats/$(d.chatId)).data;
+      let listing = get(/databases/$(database)/documents/listings/$(d.listingId)).data;
+      return d.keys().hasOnly([
+               'chatId','listingId','listingTitle','sellerId','buyerId',
+               'sellerName','buyerName','participants','proposedBy','priceCents',
+               'rate','sellerFeeCents','buyerFeeCents','sellerFeePaid',
+               'buyerFeePaid','sellerPending','buyerPending','status','createdAt'])
+          && d.status == 'proposed'
+          && d.proposedBy == request.auth.uid
+          && chat.listingId == d.listingId
+          && d.sellerId == listing.ownerId
+          && d.buyerId != d.sellerId
+          && chat.members.size() == 2
+          && chat.members.hasAll([d.sellerId, d.buyerId])
+          && d.participants.size() == 2
+          && d.participants.hasAll([d.sellerId, d.buyerId])
+          && request.auth.uid in d.participants
+          && isString(d.listingTitle, 0, 80)
+          && isString(d.sellerName, 0, 60)
+          && isString(d.buyerName, 0, 60)
+          && d.priceCents is int
+          && d.priceCents > 0
+          && d.priceCents <= 100000000
+          && d.rate == 0.03
+          && d.sellerFeeCents == feeOf(d.priceCents)
+          && d.buyerFeeCents == feeOf(d.priceCents)
+          && d.sellerFeePaid == false
+          && d.buyerFeePaid == false
+          && d.sellerPending == false
+          && d.buyerPending == false
+          && d.createdAt == request.time;
+    }
+
+    // The OTHER side accepts or declines.
+    function dealRespondOk() {
+      let b = request.resource.data;
+      let a = resource.data;
+      return request.auth.uid in a.participants
+          && a.status == 'proposed'
+          && a.proposedBy != request.auth.uid
+          && b.diff(a).affectedKeys().hasOnly(['status','respondedAt'])
+          && (b.status == 'accepted' || b.status == 'declined')
+          && b.respondedAt == request.time;
+    }
+
+    // A side flags "my transfer is waiting for review" (and nothing else).
+    function dealPendingOk() {
+      let b = request.resource.data;
+      let a = resource.data;
+      return a.status == 'accepted'
+          && (
+            (request.auth.uid == a.buyerId
+              && a.buyerFeePaid == false && a.buyerPending == false
+              && b.diff(a).affectedKeys().hasOnly(['buyerPending'])
+              && b.buyerPending == true)
+            ||
+            (request.auth.uid == a.sellerId
+              && a.sellerFeePaid == false && a.sellerPending == false
+              && b.diff(a).affectedKeys().hasOnly(['sellerPending'])
+              && b.sellerPending == true)
+          );
+    }
+
+    match /deals/{dealId} {
+      allow read: if signedIn()
+        && (request.auth.uid in resource.data.participants || isAdmin());
+      allow create: if verified() && dealCreateOk(request.resource.data);
+      // Only the admin can mark a fee as paid or unlock the phone numbers.
+      allow update: if isAdmin()
+        || (verified() && (dealRespondOk() || dealPendingOk()));
+      allow delete: if false;
+    }
+
+    // â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ payments â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+    function paymentCreateOk(p) {
+      let deal = get(/databases/$(database)/documents/deals/$(p.dealId)).data;
+      return p.keys().hasOnly([
+               'dealId','role','uid','userEmail','method','amountCents',
+               'reference','status','createdAt'])
+          && p.uid == request.auth.uid
+          && p.status == 'pending'
+          && p.method in ['instapay','wallet']
+          && isString(p.userEmail, 0, 120)
+          && p.reference is string
+          && p.reference.matches('^[A-Z0-9]{6,40}$')
+          && deal.status == 'accepted'
+          && (
+            (p.role == 'buyer' && deal.buyerId == request.auth.uid
+              && deal.buyerFeePaid == false && deal.buyerPending == false
+              && p.amountCents == deal.buyerFeeCents)
+            ||
+            (p.role == 'seller' && deal.sellerId == request.auth.uid
+              && deal.sellerFeePaid == false && deal.sellerPending == false
+              && p.amountCents == deal.sellerFeeCents)
+          )
+          && p.createdAt == request.time;
+    }
+
+    match /payments/{id} {
+      allow read: if signedIn()
+        && (resource.data.uid == request.auth.uid || isAdmin());
+      allow create: if verified() && paymentCreateOk(request.resource.data);
+      allow update: if isAdmin();
+      allow delete: if false;
+    }
+
+    // One document per transfer reference number: a second payment with the
+    // same number fails because "create" on an existing document is an update.
+    match /transferRefs/{ref} {
+      allow read: if isAdmin();
+      allow create: if verified()
+        && request.resource.data.keys().hasOnly(['paymentId','uid','at'])
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.at == request.time
+        && getAfter(/databases/$(database)/documents/payments/$(request.resource.data.paymentId)).data.reference == ref
+        && getAfter(/databases/$(database)/documents/payments/$(request.resource.data.paymentId)).data.uid == request.auth.uid;
+      allow update: if false;
+      allow delete: if isAdmin();
+    }
+
+    // Receipt screenshot (small compressed image stored as text, because Cloud
+    // Storage needs the paid plan).
+    match /paymentProofs/{paymentId} {
+      allow read: if signedIn()
+        && (resource.data.uid == request.auth.uid || isAdmin());
+      allow create: if verified()
+        && request.resource.data.keys().hasOnly(['uid','data','at'])
+        && request.resource.data.uid == request.auth.uid
+        && isString(request.resource.data.data, 1000, 420000)
+        && request.resource.data.at == request.time
+        && getAfter(/databases/$(database)/documents/payments/$(paymentId)).data.uid == request.auth.uid;
+      allow update, delete: if false;
+    }
+
+    match /appConfig/{doc} {
+      allow read: if signedIn();
+      allow write: if isAdmin();
+    }
+
+    match /commissions/{id} {
+      allow read, write: if isAdmin();
+    }
+
+    match /stats/{id} {
+      allow read, write: if isAdmin();
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
+
+=== FILE: lib\app.dart ===
+import 'package:flutter/material.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
+
+import 'core/config/app_config.dart';
+import 'core/routes/app_routes.dart';
+import 'core/theme/app_theme.dart';
+
+class KhadamatApp extends StatelessWidget {
+  const KhadamatApp({super.key});
+
+  @override
+  Widget build(BuildContext context) => MaterialApp(
+        title: AppConfig.appName,
+        debugShowCheckedModeBanner: false,
+        theme: AppTheme.dark,
+        locale: const Locale('ar'),
+        supportedLocales: const [Locale('ar'), Locale('en')],
+        localizationsDelegates: const [
+          GlobalMaterialLocalizations.delegate,
+          GlobalWidgetsLocalizations.delegate,
+          GlobalCupertinoLocalizations.delegate,
+        ],
+        initialRoute: AppRoutes.splash,
+        routes: AppRoutes.routes,
+      );
+}
+
+/// Shown instead of a half-working app when Firebase is not configured.
+class FirebaseErrorApp extends StatelessWidget {
+  const FirebaseErrorApp({super.key});
+
+  @override
+  Widget build(BuildContext context) => MaterialApp(
+        debugShowCheckedModeBanner: false,
+        theme: AppTheme.dark,
+        locale: const Locale('ar'),
+        home: const Scaffold(
+          body: Center(
+            child: Padding(
+              padding: EdgeInsets.all(32),
+              child: Text(
+                'طھط¹ط°ط± ط§ظ„ط§طھطµط§ظ„ ط¨ط§ظ„ط®ط§ط¯ظ….\nطھط£ظƒط¯ ظ…ظ† ط§ظ„ط¥ظ†طھط±ظ†طھ ظˆط£ط¹ط¯ ظپطھط­ ط§ظ„طھط·ط¨ظٹظ‚.',
+                textAlign: TextAlign.center,
+              ),
+            ),
+          ),
+        ),
+      );
+}
+
+=== FILE: lib\main.dart ===
+import 'package:firebase_app_check/firebase_app_check.dart';
+import 'package:firebase_core/firebase_core.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_native_splash/flutter_native_splash.dart';
+import 'package:provider/provider.dart';
+
+import 'app.dart';
+import 'providers/auth_provider.dart';
+import 'providers/chat_provider.dart';
+import 'providers/deals_provider.dart';
+import 'providers/listings_provider.dart';
+import 'providers/payments_provider.dart';
+
+Future<void> main() async {
+  final binding = WidgetsFlutterBinding.ensureInitialized();
+
+  FlutterNativeSplash.preserve(widgetsBinding: binding);
+
+  SystemChrome.setSystemUIOverlayStyle(
+    const SystemUiOverlayStyle(
+      statusBarColor: Colors.transparent,
+      statusBarIconBrightness: Brightness.light,
+    ),
+  );
+
+  try {
+    await Firebase.initializeApp();
+  } catch (e) {
+    debugPrint('Firebase init failed: $e');
+    FlutterNativeSplash.remove();
+    runApp(const FirebaseErrorApp());
+    return;
+  }
+
+  try {
+    await FirebaseAppCheck.instance.activate(
+      androidProvider:
+          kReleaseMode ? AndroidProvider.playIntegrity : AndroidProvider.debug,
+    );
+  } catch (e) {
+    debugPrint('App Check activation failed: $e');
+  }
+
+  runApp(
+    MultiProvider(
+      providers: [
+        ChangeNotifierProvider<AuthProvider>(
+          create: (_) => AuthProvider(),
+        ),
+        ChangeNotifierProvider<ListingsProvider>(
+          create: (_) => ListingsProvider(),
+        ),
+        ChangeNotifierProvider<ChatProvider>(
+          create: (_) => ChatProvider(),
+        ),
+        ChangeNotifierProvider<DealsProvider>(
+          create: (_) => DealsProvider(),
+        ),
+        ChangeNotifierProvider<PaymentsProvider>(
+          create: (_) => PaymentsProvider(),
+        ),
+      ],
+      child: const KhadamatApp(),
+    ),
+  );
+}
+
+=== FILE: lib\core\config\app_config.dart ===
+/// Central place for app-wide constants.
+///
+/// The commission rate shown in the UI is for DISPLAY ONLY. The real fee is
+/// always computed on the server (functions/src/config.ts), so changing the
+/// number here can never change what a user is actually charged.
+/// Keep both numbers equal.
+class AppConfig {
+  AppConfig._();
+
+  static const appName = 'ط®ط¯ظ…ط§طھ';
+
+  /// 3% from each side (buyer/renter and owner/craftsman).
+  static const commissionRate = 0.03;
+
+  /// Support contact.
+  static const supportPhone = '01027024275';
+
+  /// Limits mirrored in firestore.rules.
+  static const maxMessageLength = 1000;
+  static const maxTitleLength = 80;
+  static const maxDescriptionLength = 1000;
+  static const maxPrice = 1000000.0;
+}
+
+=== FILE: lib\core\config\assets_app.dart ===
+class AssetsApp {
+  AssetsApp._();
+
+  static const logo = 'assets/images/logo.png';
+  static const splashFull = 'assets/images/splash_full.png';
+}
+
+=== FILE: lib\core\routes\app_routes.dart ===
+import 'package:flutter/material.dart';
+
+import '../../providers/auth_provider.dart';
+import '../../ui/auth/login_screen.dart';
+import '../../ui/auth/register_screen.dart';
+import '../../ui/auth/verify_email_screen.dart';
+import '../../ui/home/add_listing_screen.dart';
+import '../../ui/home/home_screen.dart';
+import '../../ui/onboarding/onboarding_screen.dart';
+import '../../ui/splash/splash_screen.dart';
+
+class AppRoutes {
+  AppRoutes._();
+
+  static const splash = '/';
+  static const onboarding = '/onboarding';
+  static const login = '/login';
+  static const register = '/register';
+  static const verify = '/verify';
+  static const home = '/home';
+  static const addListing = '/add';
+
+  static Map<String, WidgetBuilder> get routes => {
+        splash: (_) => const SplashScreen(),
+        onboarding: (_) => const OnboardingScreen(),
+        login: (_) => const LoginScreen(),
+        register: (_) => const RegisterScreen(),
+        verify: (_) => const VerifyEmailScreen(),
+        home: (_) => const HomeScreen(),
+        addListing: (_) => const AddListingScreen(),
+      };
+
+  /// Where to go once we know who the user is.
+  static String landingFor(AuthProvider auth) {
+    if (!auth.signedIn) return login;
+    if (!auth.emailVerified) return verify;
+    return home;
+  }
+}
+
+=== FILE: lib\core\storage\onboarding_store.dart ===
+import 'package:shared_preferences/shared_preferences.dart';
+
+/// Remembers (on this phone only) that the intro pages were already seen.
+class OnboardingStore {
+  OnboardingStore._();
+
+  static const _key = 'onboarding_done_v1';
+
+  static Future<bool> isDone() async {
+    try {
+      final p = await SharedPreferences.getInstance();
+      return p.getBool(_key) ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<void> markDone() async {
+    try {
+      final p = await SharedPreferences.getInstance();
+      await p.setBool(_key, true);
+    } catch (_) {}
+  }
+}
+
+=== FILE: lib\core\theme\app_colors.dart ===
+import 'package:flutter/material.dart';
+
+class AppColors {
+  AppColors._();
+
+  static const bg = Color(0xFF0A1A33);
+  static const surface = Color(0xFF12284A);
+  static const card = Color(0xFF173560);
+  static const teal = Color(0xFF1FB5A8);
+  static const blue = Color(0xFF2F6FDE);
+  static const orange = Color(0xFFFF9F1C);
+  static const danger = Color(0xFFE5484D);
+  static const success = Color(0xFF2EB67D);
+  static const text = Color(0xFFF2F6FC);
+  static const muted = Color(0xFF9DB0CC);
+
+  // Pre-computed translucent colors (works on every Flutter version).
+  static const surfaceGlass = Color(0xEB12284A);
+  static const orangeSoft = Color(0x59FF9F1C);
+  static const tealSoft = Color(0x261FB5A8);
+  static const dangerSoft = Color(0x26E5484D);
+  static const border = Color(0x1AFFFFFF);
+
+  static const gradient = LinearGradient(
+    colors: [teal, blue],
+    begin: Alignment.topLeft,
+    end: Alignment.bottomRight,
+  );
+}
+
+=== FILE: lib\core\theme\app_theme.dart ===
+import 'package:flutter/material.dart';
+import 'package:google_fonts/google_fonts.dart';
+import 'app_colors.dart';
+
+class AppTheme {
+  static ThemeData get dark {
+    final base = ThemeData.dark(useMaterial3: true);
+    return base.copyWith(
+      scaffoldBackgroundColor: AppColors.bg,
+      colorScheme: const ColorScheme.dark(
+        primary: AppColors.teal,
+        secondary: AppColors.orange,
+        surface: AppColors.surface,
+      ),
+      textTheme: GoogleFonts.cairoTextTheme(base.textTheme)
+          .apply(bodyColor: AppColors.text, displayColor: AppColors.text),
+      inputDecorationTheme: InputDecorationTheme(
+        filled: true,
+        fillColor: AppColors.surface,
+        labelStyle: const TextStyle(color: AppColors.muted),
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(18),
+          borderSide: BorderSide.none,
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(18),
+          borderSide: const BorderSide(color: AppColors.teal, width: 1.4),
+        ),
+      ),
+      elevatedButtonTheme: ElevatedButtonThemeData(
+        style: ElevatedButton.styleFrom(
+          backgroundColor: AppColors.teal,
+          foregroundColor: Colors.white,
+          minimumSize: const Size.fromHeight(54),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+        ),
+      ),
+    );
+  }
+}
+
+=== FILE: lib\core\utils\contact_filter.dart ===
+import 'validators.dart';
+
+/// Blocks phone numbers / emails / links in chat BEFORE a deal is unlocked.
+/// This is a deterrent, not a guarantee: people can always try tricks.
+/// The same idea is enforced again on the server (firestore.rules).
+class ContactFilter {
+  ContactFilter._();
+
+  static final _digitRun = RegExp(r'\d{6,}');
+  static final _spacedDigits = RegExp(r'(?:\d[\s.\-_/]*){8,}');
+  static final _email = RegExp(r'[\w.+-]+\s*@\s*[\w-]+');
+  static final _link = RegExp(
+    r'(https?:|www\.|wa\.me|t\.me|facebook\.com|fb\.com|instagram\.com|tiktok\.com)',
+    caseSensitive: false,
+  );
+  static final _words = RegExp(r'(ظˆط§طھط³|ظˆطھط³ط§ط¨|whats\s*app|طھظ„ظٹط¬ط±ط§ظ…|telegram)',
+      caseSensitive: false);
+
+  static bool containsContact(String text) {
+    final t = Validators.normalizeDigits(text);
+    return _digitRun.hasMatch(t) ||
+        _spacedDigits.hasMatch(t) ||
+        _email.hasMatch(t) ||
+        _link.hasMatch(t) ||
+        _words.hasMatch(t);
+  }
+}
+
+=== FILE: lib\core\utils\money.dart ===
+import '../config/app_config.dart';
+
+class Money {
+  Money._();
+
+  /// 120.0 -> "120", 120.5 -> "120.50"
+  static String egp(num v) {
+    final isWhole = v == v.roundToDouble();
+    return '${isWhole ? v.toStringAsFixed(0) : v.toStringAsFixed(2)} ط¬';
+  }
+
+  /// Display-only estimate. The server decides the real fee.
+  /// Mirrors functions/src/config.ts: 3% with a minimum of 1 EGP.
+  static double estimateFee(num price) {
+    final fee = (price * AppConfig.commissionRate * 100).round() / 100;
+    return fee < 1 ? 1 : fee;
+  }
+
+  static String ratePercent() =>
+      '${(AppConfig.commissionRate * 100).toStringAsFixed(0)}%';
+}
+
+=== FILE: lib\core\utils\validators.dart ===
+/// Form validators shared by the whole app.
+class Validators {
+  Validators._();
+
+  static final _gmail = RegExp(r'^[a-z0-9._%+-]+@gmail\.com$');
+  static final _password = RegExp(r'^(?=.*[A-Za-z])(?=.*\d).{8,}$');
+  static final _egPhone = RegExp(r'^01[0125]\d{8}$');
+
+  static bool isGmail(String email) => _gmail.hasMatch(email.trim().toLowerCase());
+
+  static String? gmail(String? v) =>
+      isGmail(v ?? '') ? null : 'ط§ظƒطھط¨ ط¨ط±ظٹط¯ Gmail طµط­ظٹط­ (name@gmail.com)';
+
+  static String? password(String? v) =>
+      _password.hasMatch(v ?? '') ? null : 'ظ„ط§ط²ظ… ظ¨ ط£ط­ط±ظپ ط¹ظ„ظ‰ ط§ظ„ط£ظ‚ظ„ ظˆظپظٹظ‡ط§ ط­ط±ظˆظپ ظˆط£ط±ظ‚ط§ظ…';
+
+  static String? name(String? v) {
+    final t = (v ?? '').trim();
+    if (t.length < 3) return 'ط§ظƒطھط¨ ط§ط³ظ…ظƒ';
+    // The name is public (ads, chat): no phone numbers or links in it.
+    if (RegExp(r'\d{6,}').hasMatch(normalizeDigits(t)) || t.contains('@')) {
+      return 'ط§ظƒطھط¨ ط§ط³ظ…ظƒ ط¨ط¯ظˆظ† ط£ط±ظ‚ط§ظ… ط£ظˆ ط±ظˆط§ط¨ط·';
+    }
+    return null;
+  }
+
+  static String? required(String? v) =>
+      (v ?? '').trim().isEmpty ? 'ظ…ط·ظ„ظˆط¨' : null;
+
+  /// Converts Arabic-Indic digits to ASCII so "ظ ظ،ظ ..." is accepted.
+  static String normalizeDigits(String s) {
+    const ar = 'ظ ظ،ظ¢ظ£ظ¤ظ¥ظ¦ظ§ظ¨ظ©';
+    final b = StringBuffer();
+    for (final ch in s.split('')) {
+      final i = ar.indexOf(ch);
+      b.write(i >= 0 ? '$i' : ch);
+    }
+    return b.toString();
+  }
+
+  static String normalizePhone(String v) =>
+      normalizeDigits(v).replaceAll(RegExp(r'[\s\-]'), '');
+
+  static bool isEgPhone(String v) => _egPhone.hasMatch(normalizePhone(v));
+
+  static String? egPhone(String? v) =>
+      isEgPhone(v ?? '') ? null : 'ط§ظƒطھط¨ ط±ظ‚ظ… ظ…ظˆط¨ط§ظٹظ„ ظ…طµط±ظٹ طµط­ظٹط­ (01XXXXXXXXX)';
+
+  static double? parsePrice(String? v) {
+    final d = double.tryParse(normalizeDigits((v ?? '').trim()));
+    return (d == null || d <= 0) ? null : d;
+  }
+}
+
+=== FILE: lib\core\widgets\app_widgets.dart ===
+import 'package:flutter/material.dart';
+
+import '../theme/app_colors.dart';
+
+/// Small reusable pieces so screens stay short and consistent.
+
+void showMsg(BuildContext context, String text) {
+  ScaffoldMessenger.of(context)
+    ..hideCurrentSnackBar()
+    ..showSnackBar(SnackBar(content: Text(text)));
+}
+
+class LoadingDot extends StatelessWidget {
+  const LoadingDot({super.key});
+
+  @override
+  Widget build(BuildContext context) => const SizedBox(
+        width: 22,
+        height: 22,
+        child: CircularProgressIndicator(strokeWidth: 2),
+      );
+}
+
+/// Primary button that shows a spinner while [busy].
+class BusyButton extends StatelessWidget {
+  final String label;
+  final bool busy;
+  final VoidCallback? onPressed;
+
+  const BusyButton({
+    super.key,
+    required this.label,
+    required this.busy,
+    required this.onPressed,
+  });
+
+  @override
+  Widget build(BuildContext context) => ElevatedButton(
+        onPressed: busy ? null : onPressed,
+        child: busy
+            ? const LoadingDot()
+            : Text(label, style: const TextStyle(fontSize: 16)),
+      );
+}
+
+class EmptyState extends StatelessWidget {
+  final IconData icon;
+  final String text;
+
+  const EmptyState({super.key, required this.icon, required this.text});
+
+  @override
+  Widget build(BuildContext context) => Center(
+        child: Padding(
+          padding: const EdgeInsets.all(32),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, size: 48, color: AppColors.muted),
+              const SizedBox(height: 12),
+              Text(
+                text,
+                textAlign: TextAlign.center,
+                style: const TextStyle(color: AppColors.muted),
+              ),
+            ],
+          ),
+        ),
+      );
+}
+
+=== FILE: lib\models\chat_summary.dart ===
+import 'package:cloud_firestore/cloud_firestore.dart';
+
+/// One row of the inbox ("ط§ظ„ط±ط³ط§ط¦ظ„").
+class ChatSummary {
+  final String id;
+  final String listingId;
+  final String listingTitle;
+  final List<String> members;
+  final Map<String, String> names;
+  final String last;
+  final DateTime? updatedAt;
+
+  const ChatSummary({
+    required this.id,
+    required this.listingId,
+    required this.listingTitle,
+    required this.members,
+    required this.names,
+    required this.last,
+    this.updatedAt,
+  });
+
+  factory ChatSummary.fromDoc(DocumentSnapshot<Map<String, dynamic>> d) {
+    final m = d.data() ?? const <String, dynamic>{};
+    final rawNames = m['names'];
+    final ts = m['updatedAt'];
+    return ChatSummary(
+      id: d.id,
+      listingId: '${m['listingId'] ?? ''}',
+      listingTitle: '${m['listingTitle'] ?? ''}',
+      members: [for (final x in (m['members'] as List? ?? const [])) '$x'],
+      names: rawNames is Map
+          ? rawNames.map((k, v) => MapEntry('$k', '$v'))
+          : const {},
+      last: '${m['last'] ?? ''}',
+      updatedAt: ts is Timestamp ? ts.toDate() : null,
+    );
+  }
+
+  String otherId(String me) =>
+      members.firstWhere((m) => m != me, orElse: () => '');
+
+  String otherName(String me) {
+    final n = (names[otherId(me)] ?? '').trim();
+    return n.isEmpty ? 'ظ…ط³طھط®ط¯ظ…' : n;
+  }
+}
+
+=== FILE: lib\models\deal.dart ===
+import 'package:cloud_firestore/cloud_firestore.dart';
+
+/// Lifecycle of a deal:
+/// proposed -> accepted -> unlocked   (or declined)
+///
+/// Money fields are stored in piasters (priceCents / *FeeCents); the rules in
+/// firestore.rules re-compute the fee, so the app cannot lower it.
+enum DealStatus { proposed, accepted, unlocked, declined }
+
+DealStatus _statusFrom(Object? v) => switch ('$v') {
+      'accepted' => DealStatus.accepted,
+      'unlocked' => DealStatus.unlocked,
+      'declined' => DealStatus.declined,
+      _ => DealStatus.proposed,
+    };
+
+class Deal {
+  final String id;
+  final String chatId;
+  final String listingId;
+  final String listingTitle;
+  final String buyerId;
+  final String sellerId;
+  final String buyerName;
+  final String sellerName;
+  final String proposedBy;
+  final double price;
+  final double buyerFee;
+  final double sellerFee;
+  final bool buyerFeePaid;
+  final bool sellerFeePaid;
+  final bool buyerPending;
+  final bool sellerPending;
+  final DealStatus status;
+  final Map<String, String> contacts;
+  final DateTime? createdAt;
+
+  const Deal({
+    required this.id,
+    required this.chatId,
+    required this.listingId,
+    required this.listingTitle,
+    required this.buyerId,
+    required this.sellerId,
+    required this.buyerName,
+    required this.sellerName,
+    required this.proposedBy,
+    required this.price,
+    required this.buyerFee,
+    required this.sellerFee,
+    required this.buyerFeePaid,
+    required this.sellerFeePaid,
+    this.buyerPending = false,
+    this.sellerPending = false,
+    required this.status,
+    required this.contacts,
+    this.createdAt,
+  });
+
+  factory Deal.fromDoc(DocumentSnapshot<Map<String, dynamic>> d) {
+    final m = d.data() ?? const <String, dynamic>{};
+    double egp(Object? cents) => cents is num ? cents / 100 : 0.0;
+    final rawContacts = m['contacts'];
+    final ts = m['createdAt'];
+    return Deal(
+      id: d.id,
+      chatId: '${m['chatId'] ?? ''}',
+      listingId: '${m['listingId'] ?? ''}',
+      listingTitle: '${m['listingTitle'] ?? ''}',
+      buyerId: '${m['buyerId'] ?? ''}',
+      sellerId: '${m['sellerId'] ?? ''}',
+      buyerName: '${m['buyerName'] ?? ''}',
+      sellerName: '${m['sellerName'] ?? ''}',
+      proposedBy: '${m['proposedBy'] ?? ''}',
+      price: egp(m['priceCents']),
+      buyerFee: egp(m['buyerFeeCents']),
+      sellerFee: egp(m['sellerFeeCents']),
+      buyerFeePaid: m['buyerFeePaid'] == true,
+      sellerFeePaid: m['sellerFeePaid'] == true,
+      buyerPending: m['buyerPending'] == true,
+      sellerPending: m['sellerPending'] == true,
+      status: _statusFrom(m['status']),
+      contacts: rawContacts is Map
+          ? rawContacts.map((k, v) => MapEntry('$k', '$v'))
+          : const {},
+      createdAt: ts is Timestamp ? ts.toDate() : null,
+    );
+  }
+
+  bool isBuyer(String uid) => uid == buyerId;
+  String otherId(String uid) => uid == buyerId ? sellerId : buyerId;
+  String otherName(String uid) => uid == buyerId ? sellerName : buyerName;
+  double feeOf(String uid) => uid == buyerId ? buyerFee : sellerFee;
+  bool paidBy(String uid) => uid == buyerId ? buyerFeePaid : sellerFeePaid;
+
+  /// A transfer receipt was sent and is waiting for review.
+  bool pendingBy(String uid) => uid == buyerId ? buyerPending : sellerPending;
+  String? contactOf(String uid) => contacts[uid];
+}
+
+=== FILE: lib\models\listing.dart ===
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:cloud_firestore/cloud_firestore.dart';
+
+const craftCategories = [
+  'طھظƒظٹظٹظپ',
+  'ط³ط¨ط§ظƒط©',
+  'ظƒظ‡ط±ط¨ط§ط،',
+  'ظ†ط¬ط§ط±ط©',
+  'ط¨ظ„ط§ط· ظˆط³ظٹط±ط§ظ…ظٹظƒ',
+  'ط£ط¯ظˆط§طھ طµط­ظٹط©',
+  'ظ…ط¹ط¯ط§طھ',
+  'ط£ط®ط±ظ‰',
+];
+
+const listingTypes = ['craftsman', 'equipment'];
+const listingUnits = ['ظٹظˆظ…', 'ط³ط§ط¹ط©', 'ظ…ط´ظˆط§ط±'];
+
+class Listing {
+  final String id;
+  final String ownerId;
+  final String ownerName;
+  final String title;
+  final String category;
+  final String type;
+  /// Small compressed photo (Cloud Storage needs the paid plan).
+  final Uint8List? image;
+  final String description;
+  final String unit;
+  final double price;
+  final DateTime? createdAt;
+
+  const Listing({
+    required this.id,
+    required this.ownerId,
+    required this.ownerName,
+    required this.title,
+    required this.category,
+    required this.type,
+    this.image,
+    required this.description,
+    required this.price,
+    required this.unit,
+    this.createdAt,
+  });
+
+  factory Listing.fromDoc(DocumentSnapshot<Map<String, dynamic>> d) {
+    final m = d.data() ?? const <String, dynamic>{};
+    final rawPrice = m['price'];
+    final ts = m['createdAt'];
+    return Listing(
+      id: d.id,
+      ownerId: '${m['ownerId'] ?? ''}',
+      ownerName: '${m['ownerName'] ?? ''}',
+      title: '${m['title'] ?? ''}',
+      category: '${m['category'] ?? ''}',
+      type: '${m['type'] ?? 'equipment'}',
+      image: _decode(m['imageB64']),
+      description: '${m['description'] ?? ''}',
+      price: rawPrice is num ? rawPrice.toDouble() : 0.0,
+      unit: '${m['unit'] ?? 'ظٹظˆظ…'}',
+      createdAt: ts is Timestamp ? ts.toDate() : null,
+    );
+  }
+
+  static Uint8List? _decode(Object? v) {
+    if (v is! String || v.isEmpty) return null;
+    try {
+      return base64Decode(v);
+    } catch (_) {
+      return null;
+    }
+  }
+}
+
+=== FILE: lib\models\payment_models.dart ===
+import 'package:cloud_firestore/cloud_firestore.dart';
+
+class PaymentInfo {
+  final String instapayAddress;
+  final String walletNumber;
+  final String walletName;
+
+  const PaymentInfo({
+    this.instapayAddress = '',
+    this.walletNumber = '',
+    this.walletName = '',
+  });
+
+  factory PaymentInfo.fromMap(Map<String, dynamic>? m) {
+    String s(Object? v) => v is String ? v.trim() : '';
+
+    final d = m ?? const <String, dynamic>{};
+
+    return PaymentInfo(
+      instapayAddress: s(d['instapayAddress']),
+      walletNumber: s(d['walletNumber']),
+      walletName: s(d['walletName']),
+    );
+  }
+
+  bool get hasInstapay => instapayAddress.isNotEmpty;
+  bool get hasWallet => walletNumber.isNotEmpty;
+  bool get anyMethod => hasInstapay || hasWallet;
+}
+
+class PaymentItem {
+  final String id;
+  final String dealId;
+  final String uid;
+  final String userEmail;
+  final String role;
+  final String method;
+  final String status;
+  final String reference;
+  final String note;
+  final String proofPath;
+  final double amount;
+  final DateTime? createdAt;
+
+  const PaymentItem({
+    required this.id,
+    required this.dealId,
+    required this.uid,
+    required this.userEmail,
+    required this.role,
+    required this.method,
+    required this.status,
+    required this.reference,
+    required this.note,
+    this.proofPath = '',
+    required this.amount,
+    this.createdAt,
+  });
+
+  factory PaymentItem.fromDoc(
+    DocumentSnapshot<Map<String, dynamic>> doc,
+  ) {
+    final m = doc.data() ?? const <String, dynamic>{};
+
+    final cents = m['amountCents'];
+    final amountNum = m['amount'];
+    final ts = m['createdAt'];
+
+    double resolvedAmount = 0;
+
+    if (cents is num) {
+      resolvedAmount = cents / 100;
+    } else if (amountNum is num) {
+      resolvedAmount = amountNum.toDouble();
+    }
+
+    return PaymentItem(
+      id: doc.id,
+      dealId: '${m['dealId'] ?? ''}',
+      uid: '${m['uid'] ?? ''}',
+      userEmail: '${m['userEmail'] ?? ''}',
+      role: '${m['role'] ?? ''}',
+      method: '${m['method'] ?? ''}',
+      status: '${m['status'] ?? ''}',
+      reference: '${m['reference'] ?? ''}',
+      note: '${m['note'] ?? ''}',
+      proofPath: '${m['proofPath'] ?? ''}',
+      amount: resolvedAmount,
+      createdAt: ts is Timestamp ? ts.toDate() : null,
+    );
+  }
+
+  bool get isManual => method == 'instapay' || method == 'wallet';
+
+  bool get canReview =>
+      isManual && (status == 'pending' || status == 'needs_review');
+}
+
+=== FILE: lib\providers\auth_provider.dart ===
+import 'dart:async';
+
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter/material.dart';
+
+import '../core/utils/validators.dart';
+
+class AuthProvider extends ChangeNotifier {
+  AuthProvider() {
+    _sub = _auth.userChanges().listen((u) async {
+      await _loadClaims(u);
+      notifyListeners();
+    });
+  }
+
+  final FirebaseAuth _auth = FirebaseAuth.instance;
+  final FirebaseFirestore _db = FirebaseFirestore.instance;
+
+  StreamSubscription<User?>? _sub;
+
+  bool loading = false;
+  String? error;
+
+  // طµظ„ط§ط­ظٹط© ط§ظ„ظ…ط¯ظٹط± ظ…ظ† Firebase Custom Claims ظپظ‚ط·.
+  bool isAdmin = false;
+
+  // ظ†طھظٹط¬ط© ظپط­طµ طµظ„ط§ط­ظٹط© ط§ظ„ظ…ط¯ظٹط±.
+  bool checkingAdmin = false;
+
+  User? get user => _auth.currentUser;
+
+  String get uid => user?.uid ?? '';
+
+  bool get signedIn => user != null;
+
+  bool get emailVerified => user?.emailVerified ?? false;
+
+  String get displayName => user?.displayName?.trim() ?? '';
+
+  @override
+  void dispose() {
+    _sub?.cancel();
+    super.dispose();
+  }
+
+  // â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ Admin Claims â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+
+  Future<void> _loadClaims(User? u) async {
+    if (u == null) {
+      isAdmin = false;
+      checkingAdmin = false;
+      return;
+    }
+
+    checkingAdmin = true;
+
+    try {
+      await u.reload();
+
+      final currentUser = _auth.currentUser;
+
+      if (currentUser == null || !currentUser.emailVerified) {
+        isAdmin = false;
+        return;
+      }
+
+      // ط¥ط¬ط¨ط§ط± Firebase ط¹ظ„ظ‰ ط¬ظ„ط¨ ط£ط­ط¯ط« Custom Claims.
+      final tokenResult = await currentUser.getIdTokenResult(true);
+
+      isAdmin = tokenResult.claims?['admin'] == true;
+
+      debugPrint(
+        'ADMIN CLAIM CHECK: ${isAdmin ? 'YES' : 'NO'}',
+      );
+
+      debugPrint('USER UID: ${currentUser.uid}');
+    } catch (e) {
+      isAdmin = false;
+      debugPrint('ADMIN CLAIM ERROR: $e');
+    } finally {
+      checkingAdmin = false;
+      notifyListeners();
+    }
+  }
+
+  // ط§ط³طھط¯ط¹ط§ط¤ظ‡ط§ ظٹط¯ظˆظٹظ‹ط§ ط¹ظ†ط¯ ط§ظ„ط­ط§ط¬ط© ظ„طھط­ط¯ظٹط« طµظ„ط§ط­ظٹط© ط§ظ„ظ…ط¯ظٹط±.
+  Future<bool> refreshAdminStatus() async {
+    await _loadClaims(_auth.currentUser);
+    return isAdmin;
+  }
+
+  // â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ Helpers â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+
+  Future<bool> _run(
+    String fallback,
+    Future<void> Function() body,
+  ) async {
+    loading = true;
+    error = null;
+    notifyListeners();
+
+    try {
+      await body();
+      return true;
+    } on FirebaseAuthException catch (e) {
+      error = _mapAuthError(e, fallback);
+      return false;
+    } catch (e) {
+      error = fallback;
+      debugPrint('AUTH ERROR: $e');
+      return false;
+    } finally {
+      loading = false;
+      notifyListeners();
+    }
+  }
+
+  String _mapAuthError(
+    FirebaseAuthException e,
+    String fallback,
+  ) {
+    switch (e.code) {
+      case 'invalid-email':
+        return 'طµظٹط؛ط© ط§ظ„ط¨ط±ظٹط¯ ط§ظ„ط¥ظ„ظƒطھط±ظˆظ†ظٹ ط؛ظٹط± طµط­ظٹط­ط©';
+
+      case 'user-not-found':
+      case 'wrong-password':
+      case 'invalid-credential':
+        return 'ط§ظ„ط¨ط±ظٹط¯ ط§ظ„ط¥ظ„ظƒطھط±ظˆظ†ظٹ ط£ظˆ ظƒظ„ظ…ط© ط§ظ„ظ…ط±ظˆط± ط؛ظٹط± طµط­ظٹط­ط©';
+
+      case 'email-already-in-use':
+        return 'ظ‡ط°ط§ ط§ظ„ط¨ط±ظٹط¯ ظ…ط³ط¬ظ„ ط¨ط§ظ„ظپط¹ظ„';
+
+      case 'weak-password':
+        return 'ظƒظ„ظ…ط© ط§ظ„ظ…ط±ظˆط± ط¶ط¹ظٹظپط©طŒ ط§ط®طھط± ظƒظ„ظ…ط© ط£ظ‚ظˆظ‰';
+
+      case 'too-many-requests':
+        return 'ظ…ط­ط§ظˆظ„ط§طھ ظƒطھظٹط±طŒ ط­ط§ظˆظ„ ط¨ط¹ط¯ ط´ظˆظٹط©';
+
+      case 'user-disabled':
+        return 'طھظ… ط¥ظٹظ‚ط§ظپ ظ‡ط°ط§ ط§ظ„ط­ط³ط§ط¨';
+
+      case 'network-request-failed':
+        return 'طھط­ظ‚ظ‚ ظ…ظ† ط§طھطµط§ظ„ظƒ ط¨ط§ظ„ط¥ظ†طھط±ظ†طھ';
+
+      default:
+        return fallback;
+    }
+  }
+
+  // â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ Authentication â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+
+  Future<bool> login(
+    String email,
+    String password,
+  ) {
+    return _run('طھط¹ط°ط± طھط³ط¬ظٹظ„ ط§ظ„ط¯ط®ظˆظ„', () async {
+      await _auth.signInWithEmailAndPassword(
+        email: email.trim().toLowerCase(),
+        password: password,
+      );
+
+      await refreshAdminStatus();
+    });
+  }
+
+  Future<bool> register(
+    String name,
+    String email,
+    String password,
+  ) {
+    return _run('طھط¹ط°ط± ط¥ظ†ط´ط§ط، ط§ظ„ط­ط³ط§ط¨', () async {
+      final credential = await _auth.createUserWithEmailAndPassword(
+        email: email.trim().toLowerCase(),
+        password: password,
+      );
+
+      await credential.user?.updateDisplayName(name.trim());
+
+      await credential.user?.sendEmailVerification();
+
+      await credential.user?.reload();
+
+      isAdmin = false;
+    });
+  }
+
+  Future<bool> resetPassword(String email) {
+    return _run('طھط¹ط°ط± ط¥ط±ط³ط§ظ„ ط§ظ„ط±ط§ط¨ط·', () async {
+      await _auth.sendPasswordResetEmail(
+        email: email.trim().toLowerCase(),
+      );
+    });
+  }
+
+  Future<bool> resendVerification() {
+    return _run('طھط¹ط°ط± ط¥ط±ط³ط§ظ„ ط±ط³ط§ظ„ط© ط§ظ„طھط£ظƒظٹط¯', () async {
+      await user?.sendEmailVerification();
+    });
+  }
+
+  // ط§ط³طھط¯ط¹ط§ط¤ظ‡ط§ ط¨ط¹ط¯ ط§ظ„ط¶ط؛ط· ط¹ظ„ظ‰ ط±ط§ط¨ط· طھط£ظƒظٹط¯ ط§ظ„ط¨ط±ظٹط¯.
+  Future<bool> refreshVerification() async {
+    try {
+      await _auth.currentUser?.reload();
+
+      final currentUser = _auth.currentUser;
+
+      if (currentUser != null) {
+        await currentUser.getIdToken(true);
+        await _loadClaims(currentUser);
+      }
+    } catch (e) {
+      debugPrint('VERIFICATION ERROR: $e');
+    }
+
+    notifyListeners();
+
+    return emailVerified;
+  }
+
+  Future<void> logout() async {
+    try {
+      await _auth.signOut();
+      isAdmin = false;
+      checkingAdmin = false;
+      error = null;
+      notifyListeners();
+    } catch (e) {
+      debugPrint('LOGOUT ERROR: $e');
+    }
+  }
+
+  // â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ Private Phone â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+
+  // ط±ظ‚ظ… ط§ظ„ظ‡ط§طھظپ ظ…ط­ظپظˆط¸ ظپظٹ userContacts/{uid}.
+  // ظ„ط§ ظٹظ…ظƒظ† ظ„ظ„ظ…ط³طھط®ط¯ظ…ظٹظ† ط§ظ„ط¢ط®ط±ظٹظ† ظ‚ط±ط§ط،طھظ‡ ظ…ظ† ط®ظ„ط§ظ„ ظ‚ظˆط§ط¹ط¯ Firestore ط§ظ„ط­ط§ظ„ظٹط©.
+
+  Future<String?> myPhone() async {
+    if (uid.isEmpty) return null;
+
+    try {
+      final document = await _db.collection('userContacts').doc(uid).get();
+
+      final phone = document.data()?['phone'];
+
+      return phone is String && phone.isNotEmpty ? phone : null;
+    } catch (e) {
+      debugPrint('PHONE READ ERROR: $e');
+      return null;
+    }
+  }
+
+  Future<void> savePhone(String phone) async {
+    if (uid.isEmpty) {
+      throw StateError('ظٹط¬ط¨ طھط³ط¬ظٹظ„ ط§ظ„ط¯ط®ظˆظ„ ط£ظˆظ„ط§ظ‹');
+    }
+
+    final normalized = Validators.normalizePhone(phone);
+
+    if (!Validators.isEgPhone(normalized)) {
+      throw ArgumentError('ط±ظ‚ظ… ط§ظ„ظ‡ط§طھظپ ط؛ظٹط± طµط­ظٹط­');
+    }
+
+    await _db.collection('userContacts').doc(uid).set({
+      'phone': normalized,
+      'updatedAt': FieldValue.serverTimestamp(),
+    });
+  }
+}
+
+=== FILE: lib\providers\chat_provider.dart ===
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter/material.dart';
+
+import '../core/config/app_config.dart';
+import '../core/utils/contact_filter.dart';
+import '../models/chat_summary.dart';
+
+/// Thrown when a message contains a phone number / link / email.
+class ContactBlockedException implements Exception {
+  const ContactBlockedException();
+}
+
+class ChatProvider extends ChangeNotifier {
+  final FirebaseFirestore _db = FirebaseFirestore.instance;
+
+  String get _me => FirebaseAuth.instance.currentUser?.uid ?? '';
+
+  /// Deterministic id: the same two people about the same listing
+  /// always land in the same conversation.
+  String chatId(String a, String b, String listingId) {
+    final s = [a, b]..sort();
+    return '${s[0]}_${s[1]}_$listingId';
+  }
+
+  /// Inbox: every conversation I am a member of (renter OR owner).
+  Stream<List<ChatSummary>> inbox() {
+    return _db
+        .collection('chats')
+        .where('members', arrayContains: _me)
+        .limit(100)
+        .snapshots()
+        .map((s) {
+      final list = s.docs.map(ChatSummary.fromDoc).toList();
+      list.sort((a, b) => (b.updatedAt ?? DateTime(2000))
+          .compareTo(a.updatedAt ?? DateTime(2000)));
+      return list;
+    });
+  }
+
+  Stream<QuerySnapshot<Map<String, dynamic>>> messages(String chatId) => _db
+      .collection('chats')
+      .doc(chatId)
+      .collection('messages')
+      .orderBy('at')
+      .limitToLast(100)
+      .snapshots();
+
+  /// Sends a message. [listingId] + [peerId] are used to create the chat doc
+  /// the first time; afterwards only `last` / `updatedAt` change.
+  Future<void> send({
+    required String chatId,
+    required String listingId,
+    required String listingTitle,
+    required String peerId,
+    required String peerName,
+    required String text,
+  }) async {
+    final u = FirebaseAuth.instance.currentUser;
+    if (u == null) throw StateError('not signed in');
+    final t = text.trim();
+    if (t.isEmpty || t.length > AppConfig.maxMessageLength) return;
+    if (ContactFilter.containsContact(t)) throw const ContactBlockedException();
+
+    final chat = _db.collection('chats').doc(chatId);
+    final msg = chat.collection('messages').doc();
+    final batch = _db.batch();
+    batch.set(
+      chat,
+      {
+        'members': ([u.uid, peerId]..sort()),
+        'listingId': listingId,
+        'listingTitle': listingTitle,
+        'names': {
+          u.uid: u.displayName ?? '',
+          peerId: peerName,
+        },
+        'last': t.length > 80 ? '${t.substring(0, 80)}â€¦' : t,
+        'updatedAt': FieldValue.serverTimestamp(),
+      },
+      SetOptions(merge: true),
+    );
+    batch.set(msg, {
+      'from': u.uid,
+      'text': t,
+      'at': FieldValue.serverTimestamp(),
+    });
+    await batch.commit();
+  }
+}
+
+=== FILE: lib\providers\deals_provider.dart ===
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter/material.dart';
+
+import '../models/deal.dart';
+
+class DealsProvider extends ChangeNotifier {
+  final FirebaseFirestore _db = FirebaseFirestore.instance;
+
+  static const double commissionRate = 0.03;
+  static const double maxPriceEgp = 1000000;
+
+  bool busy = false;
+
+  String get _me => FirebaseAuth.instance.currentUser?.uid ?? '';
+
+  Stream<List<Deal>> forChat(String chatId) {
+    return _db
+        .collection('deals')
+        .where('participants', arrayContains: _me)
+        .where('chatId', isEqualTo: chatId)
+        .snapshots()
+        .map(_toSortedList);
+  }
+
+  Stream<List<Deal>> mine() {
+    return _db
+        .collection('deals')
+        .where('participants', arrayContains: _me)
+        .limit(100)
+        .snapshots()
+        .map(_toSortedList);
+  }
+
+  List<Deal> _toSortedList(
+    QuerySnapshot<Map<String, dynamic>> snap,
+  ) {
+    final list = snap.docs.map(Deal.fromDoc).toList();
+
+    list.sort(
+      (a, b) => (b.createdAt ?? DateTime(2000)).compareTo(
+        a.createdAt ?? DateTime(2000),
+      ),
+    );
+
+    return list;
+  }
+
+  Future<T> _guard<T>(Future<T> Function() body) async {
+    busy = true;
+    notifyListeners();
+
+    try {
+      return await body();
+    } finally {
+      busy = false;
+      notifyListeners();
+    }
+  }
+
+  /// 3% of the price, rounded, minimum 1 EGP (100 piasters). Integer maths:
+  /// firestore.rules re-computes exactly this and rejects any other number.
+  static int feeCentsFor(int priceCents) {
+    final f = (priceCents * 3 + 50) ~/ 100;
+    return f < 100 ? 100 : f;
+  }
+
+  Future<void> propose({
+    required String chatId,
+    required double price,
+  }) {
+    return _guard(() async {
+      final user = FirebaseAuth.instance.currentUser;
+      if (user == null) {
+        throw StateError('ط³ط¬ظ‘ظ„ ط§ظ„ط¯ط®ظˆظ„ ط£ظˆظ„ط§ظ‹');
+      }
+      if (price <= 0 || price > maxPriceEgp) {
+        throw ArgumentError('ط§ظ„ط³ط¹ط± ط؛ظٹط± طµط­ظٹط­');
+      }
+
+      final chatSnap = await _db.collection('chats').doc(chatId).get();
+      final chat = chatSnap.data();
+      if (!chatSnap.exists || chat == null) {
+        throw StateError('ط§ط¨ط¯ط£ ط§ظ„ظ…ط­ط§ط¯ط«ط© ط§ظ„ط£ظˆظ„');
+      }
+      final members = List<String>.from(chat['members'] ?? const []);
+      if (members.length != 2 || !members.contains(user.uid)) {
+        throw StateError('ظ…ط´ ط·ط±ظپ ظپظٹ ط§ظ„ظ…ط­ط§ط¯ط«ط© ط¯ظٹ');
+      }
+
+      final listingId = (chat['listingId'] ?? '').toString();
+      final listingSnap = await _db.collection('listings').doc(listingId).get();
+      final listing = listingSnap.data();
+      if (!listingSnap.exists || listing == null) {
+        throw StateError('ط§ظ„ط¥ط¹ظ„ط§ظ† ظ„ظ… ظٹط¹ط¯ ظ…طھط§ط­ظ‹ط§');
+      }
+      final sellerId = (listing['ownerId'] ?? '').toString();
+      if (!members.contains(sellerId)) {
+        throw StateError('ط§ظ„ظ…ط­ط§ط¯ط«ط© ط؛ظٹط± طµط§ظ„ط­ط©');
+      }
+      final buyerId = members.firstWhere((m) => m != sellerId);
+
+      final existing = await _db
+          .collection('deals')
+          .where('participants', arrayContains: user.uid)
+          .where('chatId', isEqualTo: chatId)
+          .get();
+      final hasOpen = existing.docs.any((d) {
+        final status = (d.data()['status'] ?? '').toString();
+        return status == 'proposed' || status == 'accepted';
+      });
+      if (hasOpen) {
+        throw StateError('ظپظٹظ‡ ط§طھظپط§ظ‚ ط´ط؛ط§ظ„ ط¨ط§ظ„ظپط¹ظ„');
+      }
+
+      final priceCents = (price * 100).round();
+      final fee = feeCentsFor(priceCents);
+
+      final namesMap = chat['names'] is Map
+          ? Map<dynamic, dynamic>.from(chat['names'] as Map)
+          : const <dynamic, dynamic>{};
+      String name(String id) {
+        final n = (namesMap[id] ?? '').toString().trim();
+        return n.length > 60 ? n.substring(0, 60) : n;
+      }
+
+      final title = (listing['title'] ?? '').toString();
+
+      await _db.collection('deals').add({
+        'chatId': chatId,
+        'listingId': listingId,
+        'listingTitle': title.length > 80 ? title.substring(0, 80) : title,
+        'sellerId': sellerId,
+        'buyerId': buyerId,
+        'sellerName': name(sellerId),
+        'buyerName': name(buyerId),
+        'participants': [sellerId, buyerId],
+        'proposedBy': user.uid,
+        'priceCents': priceCents,
+        'rate': commissionRate,
+        'sellerFeeCents': fee,
+        'buyerFeeCents': fee,
+        'sellerFeePaid': false,
+        'buyerFeePaid': false,
+        'sellerPending': false,
+        'buyerPending': false,
+        'status': 'proposed',
+        'createdAt': FieldValue.serverTimestamp(),
+      });
+    });
+  }
+
+  Future<void> respond({
+    required String dealId,
+    required bool accept,
+  }) {
+    return _guard(() async {
+      if (FirebaseAuth.instance.currentUser == null) {
+        throw StateError('ط³ط¬ظ‘ظ„ ط§ظ„ط¯ط®ظˆظ„ ط£ظˆظ„ط§ظ‹');
+      }
+      await _db.collection('deals').doc(dealId).update({
+        'status': accept ? 'accepted' : 'declined',
+        'respondedAt': FieldValue.serverTimestamp(),
+      });
+    });
+  }
+
+  static String errorText(Object e) {
+    if (e is FirebaseException) {
+      if (e.code == 'permission-denied') {
+        return 'ط§ظ„ط¹ظ…ظ„ظٹط© ط¯ظٹ ظ…ط´ ظ…ط³ظ…ظˆط­ط© (ظ…ظ…ظƒظ† ط§ظ„ط§طھظپط§ظ‚ ط§طھط؛ظٹط±طھ ط­ط§ظ„طھظ‡)';
+      }
+
+      final message = e.message;
+
+      if (message != null && message.trim().isNotEmpty) {
+        return message;
+      }
+    }
+
+    if (e is ArgumentError && e.message != null) {
+      return e.message.toString();
+    }
+
+    if (e is StateError && e.message.trim().isNotEmpty) {
+      return e.message;
+    }
+
+    return 'ط­طµظ„ ط®ط·ط£طŒ ط­ط§ظˆظ„ ظ…ط±ط© طھط§ظ†ظٹط©';
+  }
+}
+
+=== FILE: lib\providers\listings_provider.dart ===
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter/material.dart';
+
+import '../models/listing.dart';
+
+class ListingsProvider extends ChangeNotifier {
+  final FirebaseFirestore _db = FirebaseFirestore.instance;
+  bool saving = false;
+
+  /// The photo is stored inside the listing document (Cloud Storage needs the
+  /// paid plan), so it must stay small: the picker resizes it to ~640px.
+  static const _maxImageBytes = 150 * 1024;
+
+  /// Equality filters only, so no composite index is required.
+  /// Newest first is applied on the device.
+  Stream<List<Listing>> stream({String? category, String? type}) {
+    Query<Map<String, dynamic>> q = _db.collection('listings');
+    if (type != null) q = q.where('type', isEqualTo: type);
+    if (category != null) q = q.where('category', isEqualTo: category);
+    return q.limit(40).snapshots().map((s) {
+      final list = s.docs.map(Listing.fromDoc).toList();
+      list.sort((a, b) => (b.createdAt ?? DateTime(2000))
+          .compareTo(a.createdAt ?? DateTime(2000)));
+      return list;
+    });
+  }
+
+  Future<void> add({
+    required String title,
+    required String category,
+    required String type,
+    required String description,
+    required double price,
+    required String unit,
+    required File image,
+  }) async {
+    final u = FirebaseAuth.instance.currentUser;
+    if (u == null) throw StateError('not signed in');
+    final bytes = await image.readAsBytes();
+    if (bytes.length > _maxImageBytes) {
+      throw StateError('image too large');
+    }
+    saving = true;
+    notifyListeners();
+    try {
+      await _db.collection('listings').add({
+        'ownerId': u.uid,
+        'ownerName': u.displayName ?? '',
+        'title': title,
+        'category': category,
+        'type': type,
+        'description': description,
+        'price': price,
+        'unit': unit,
+        'imageB64': base64Encode(bytes),
+        'createdAt': FieldValue.serverTimestamp(),
+      });
+    } finally {
+      saving = false;
+      notifyListeners();
+    }
+  }
+}
+
+=== FILE: lib\providers\payments_provider.dart ===
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter/material.dart';
+
+import '../models/payment_models.dart';
+
+/// Commission payments (InstaPay / Vodafone Cash), free-plan version.
+///
+/// The user sends a transfer number + a receipt screenshot. The admin checks it
+/// against the real InstaPay / wallet balance and approves. firestore.rules
+/// make sure the amount equals the fee stored on the deal, that a transfer
+/// number can be used only once, and that only the admin can approve.
+/// The admin is recognised by the `admin` custom claim (tools/set_admin.js).
+class PaymentsProvider extends ChangeNotifier {
+  final FirebaseFirestore _db = FirebaseFirestore.instance;
+
+  /// The receipt is stored as text inside Firestore (max ~300 KB of image).
+  static const int maxReceiptBytes = 300 * 1024;
+
+  bool busy = false;
+
+  User? get _user => FirebaseAuth.instance.currentUser;
+
+  String get _me => _user?.uid ?? '';
+
+  Future<T> _guard<T>(Future<T> Function() body) async {
+    busy = true;
+    notifyListeners();
+
+    try {
+      return await body();
+    } finally {
+      busy = false;
+      notifyListeners();
+    }
+  }
+
+  /// Same canonical form as the rules expect: A-Z and 0-9 only, 6-40 chars.
+  static String? normalizeReference(String raw) {
+    const arabicDigits = 'ظ ظ،ظ¢ظ£ظ¤ظ¥ظ¦ظ§ظ¨ظ©';
+    final b = StringBuffer();
+    for (final rune in raw.runes) {
+      final ch = String.fromCharCode(rune);
+      final i = arabicDigits.indexOf(ch);
+      b.write(i >= 0 ? '$i' : ch);
+    }
+    final s = b.toString().toUpperCase().replaceAll(RegExp(r'[^A-Z0-9]'), '');
+    if (s.length < 6 || s.length > 40) return null;
+    if (RegExp(r'^(.)\1+$').hasMatch(s)) return null;
+    return s;
+  }
+
+  Future<PaymentInfo> loadInfo() async {
+    try {
+      final d = await _db.collection('appConfig').doc('payment').get();
+
+      return PaymentInfo.fromMap(d.data());
+    } catch (_) {
+      return const PaymentInfo();
+    }
+  }
+
+  /// Admin only (enforced by firestore.rules through the `admin` claim).
+  Future<void> savePaymentConfig({
+    required String instapayAddress,
+    required String walletNumber,
+    required String walletName,
+  }) =>
+      _guard(() async {
+        await _db.collection('appConfig').doc('payment').set({
+          'instapayAddress': instapayAddress.trim(),
+          'walletNumber': walletNumber.trim(),
+          'walletName': walletName.trim(),
+          'updatedAt': FieldValue.serverTimestamp(),
+        }, SetOptions(merge: true));
+      });
+
+  /// One atomic batch: payment + unique transfer number + receipt + the
+  /// "waiting for review" flag on the deal. If any rule fails, nothing is saved.
+  Future<void> submitTransferReference({
+    required String dealId,
+    required String method,
+    required String reference,
+    required File receipt,
+  }) =>
+      _guard(() async {
+        final user = _user;
+        if (user == null) {
+          throw StateError('ط³ط¬ظ‘ظ„ ط§ظ„ط¯ط®ظˆظ„ ط£ظˆظ„ط§ظ‹');
+        }
+
+        final ref = normalizeReference(reference);
+        if (ref == null) {
+          throw StateError('ط±ظ‚ظ… ط§ظ„ط¹ظ…ظ„ظٹط© ط؛ظٹط± طµط­ظٹط­');
+        }
+
+        final bytes = await receipt.readAsBytes();
+        if (bytes.length > maxReceiptBytes) {
+          throw StateError('ط§ظ„طµظˆط±ط© ظƒط¨ظٹط±ط©طŒ ط§ط®طھط§ط± طµظˆط±ط© ط£طµط؛ط±');
+        }
+
+        final dealRef = _db.collection('deals').doc(dealId);
+        final dealSnap = await dealRef.get();
+        final d = dealSnap.data();
+        if (!dealSnap.exists || d == null) {
+          throw StateError('ط§ظ„ط§طھظپط§ظ‚ ط؛ظٹط± ظ…ظˆط¬ظˆط¯');
+        }
+        if ('${d['status']}' != 'accepted') {
+          throw StateError('ط§ظ„ط§طھظپط§ظ‚ ظ„ط³ظ‡ ظ…ط´ ط¬ط§ظ‡ط² ظ„ظ„ط¯ظپط¹');
+        }
+
+        final isBuyer = user.uid == '${d['buyerId']}';
+        final role = isBuyer ? 'buyer' : 'seller';
+        if (d['${role}FeePaid'] == true || d['${role}Pending'] == true) {
+          throw StateError('ط¹ظ…ظˆظ„طھظƒ ط§طھط¯ظپط¹طھ ط£ظˆ ط¨طھطھط±ط§ط¬ط¹ ط¨ط§ظ„ظپط¹ظ„');
+        }
+        final amountCents = d['${role}FeeCents'];
+        if (amountCents is! int) {
+          throw StateError('ط¨ظٹط§ظ†ط§طھ ط§ظ„ط§طھظپط§ظ‚ ط؛ظٹط± ظ…ظƒطھظ…ظ„ط©');
+        }
+
+        final payRef = _db.collection('payments').doc();
+        final batch = _db.batch();
+        batch.set(payRef, {
+          'dealId': dealId,
+          'role': role,
+          'uid': user.uid,
+          'userEmail': user.email ?? '',
+          'method': method,
+          'amountCents': amountCents,
+          'reference': ref,
+          'status': 'pending',
+          'createdAt': FieldValue.serverTimestamp(),
+        });
+        batch.set(_db.collection('transferRefs').doc(ref), {
+          'paymentId': payRef.id,
+          'uid': user.uid,
+          'at': FieldValue.serverTimestamp(),
+        });
+        batch.set(_db.collection('paymentProofs').doc(payRef.id), {
+          'uid': user.uid,
+          'data': base64Encode(bytes),
+          'at': FieldValue.serverTimestamp(),
+        });
+        batch.update(dealRef, {'${role}Pending': true});
+        await batch.commit();
+      });
+
+  Stream<List<PaymentItem>> reviewQueue() {
+    return _db
+        .collection('payments')
+        .where(
+          'status',
+          whereIn: ['pending', 'needs_review'],
+        )
+        .limit(100)
+        .snapshots()
+        .map((s) {
+          final list = s.docs.map(PaymentItem.fromDoc).toList();
+
+          list.sort(
+            (a, b) => (a.createdAt ?? DateTime(2000))
+                .compareTo(b.createdAt ?? DateTime(2000)),
+          );
+
+          return list;
+        });
+  }
+
+  /// Receipt image of a payment (admin or the owner only, see the rules).
+  Future<Uint8List?> receiptBytes(String paymentId) async {
+    final d = await _db.collection('paymentProofs').doc(paymentId).get();
+    final data = d.data()?['data'];
+    if (data is! String || data.isEmpty) return null;
+    return base64Decode(data);
+  }
+
+  /// Admin: approve or reject ONE side's transfer. When both sides are paid
+  /// the deal is unlocked and both phone numbers are revealed.
+  Future<void> review({
+    required String paymentId,
+    required bool approve,
+    String reason = '',
+  }) =>
+      _guard(() async {
+        final payRef = _db.collection('payments').doc(paymentId);
+
+        await _db.runTransaction((tx) async {
+          // all reads first
+          final paySnap = await tx.get(payRef);
+          final p = paySnap.data();
+          if (!paySnap.exists || p == null) {
+            throw StateError('ط·ظ„ط¨ ط§ظ„ط¯ظپط¹ ط؛ظٹط± ظ…ظˆط¬ظˆط¯');
+          }
+          final status = '${p['status']}';
+          if (status != 'pending' && status != 'needs_review') {
+            throw StateError('ط§ظ„ط·ظ„ط¨ ط¯ظ‡ ط§طھط±ط§ط¬ط¹ ظ‚ط¨ظ„ ظƒط¯ظ‡');
+          }
+
+          final dealId = '${p['dealId']}';
+          final role = '${p['role']}';
+          final dealRef = _db.collection('deals').doc(dealId);
+          final dealSnap = await tx.get(dealRef);
+          final d = dealSnap.data();
+          if (!dealSnap.exists || d == null) {
+            throw StateError('ط§ظ„ط§طھظپط§ظ‚ ط؛ظٹط± ظ…ظˆط¬ظˆط¯');
+          }
+
+          final commissionRef = _db.collection('commissions').doc(paymentId);
+          final commissionSnap = await tx.get(commissionRef);
+
+          final buyerPhone = await tx
+              .get(_db.collection('userContacts').doc('${d['buyerId']}'));
+          final sellerPhone = await tx
+              .get(_db.collection('userContacts').doc('${d['sellerId']}'));
+
+          if (!approve) {
+            tx.update(payRef, {
+              'status': 'rejected',
+              'rejectReason': reason.trim(),
+              'reviewedAt': FieldValue.serverTimestamp(),
+              'reviewedBy': _me,
+            });
+            tx.update(dealRef, {'${role}Pending': false});
+            // free the transfer number so the user can send the right one
+            tx.delete(_db.collection('transferRefs').doc('${p['reference']}'));
+            return;
+          }
+
+          if (commissionSnap.exists) {
+            throw StateError('ط§ظ„ط¹ظ…ظˆظ„ط© ط¯ظٹ ط§طھط³ط¬ظ„طھ ظ‚ط¨ظ„ ظƒط¯ظ‡');
+          }
+          if ('${d['status']}' != 'accepted') {
+            throw StateError('ط§ظ„ط§طھظپط§ظ‚ ظ…ط´ ظپظٹ ط­ط§ظ„ط© طھط³ظ…ط­ ط¨ط§ظ„ظ…ظˆط§ظپظ‚ط©');
+          }
+          if (d['${role}FeePaid'] == true) {
+            throw StateError('ط§ظ„ط¹ظ…ظˆظ„ط© ط¯ظٹ ط§طھط¯ظپط¹طھ ظ‚ط¨ظ„ ظƒط¯ظ‡');
+          }
+          final cents = p['amountCents'];
+          if (cents is! int || cents != d['${role}FeeCents']) {
+            throw StateError('ط§ظ„ظ…ط¨ظ„ط؛ ظ„ط§ ظٹط·ط§ط¨ظ‚ ط¹ظ…ظˆظ„ط© ط§ظ„ط§طھظپط§ظ‚');
+          }
+
+          final otherRole = role == 'buyer' ? 'seller' : 'buyer';
+          final bothPaid = d['${otherRole}FeePaid'] == true;
+
+          final update = <String, dynamic>{
+            '${role}FeePaid': true,
+            '${role}Pending': false,
+            '${role}PaidAt': FieldValue.serverTimestamp(),
+          };
+          if (bothPaid) {
+            final bp = buyerPhone.data()?['phone'];
+            final sp = sellerPhone.data()?['phone'];
+            if (bp is String && sp is String) {
+              update['status'] = 'unlocked';
+              update['unlockedAt'] = FieldValue.serverTimestamp();
+              update['contacts'] = {
+                '${d['buyerId']}': bp,
+                '${d['sellerId']}': sp,
+              };
+            }
+          }
+
+          tx.update(payRef, {
+            'status': 'approved',
+            'reviewedAt': FieldValue.serverTimestamp(),
+            'reviewedBy': _me,
+          });
+          tx.update(dealRef, update);
+          tx.set(commissionRef, {
+            'dealId': dealId,
+            'role': role,
+            'method': '${p['method']}',
+            'uid': '${p['uid']}',
+            'amountCents': cents,
+            'at': FieldValue.serverTimestamp(),
+          });
+          tx.set(
+            _db.collection('stats').doc('revenue'),
+            {
+              'totalCents': FieldValue.increment(cents),
+              'count': FieldValue.increment(1),
+            },
+            SetOptions(merge: true),
+          );
+        });
+      });
+
+  static String errorText(Object e) {
+    if (e is FirebaseException) {
+      if (e.code == 'permission-denied') {
+        return 'ظ…ط´ ظ…ط³ظ…ظˆط­. ظ…ظ…ظƒظ† ط±ظ‚ظ… ط§ظ„ط¹ظ…ظ„ظٹط© ط¯ظ‡ ط§طھط³طھط®ط¯ظ… ظ‚ط¨ظ„ ظƒط¯ظ‡ ط£ظˆ ط§ظ„ط§طھظپط§ظ‚ ط§طھط؛ظٹط±طھ ط­ط§ظ„طھظ‡';
+      }
+
+      final m = e.message;
+
+      if (m != null && m.trim().isNotEmpty) {
+        return m;
+      }
+    }
+
+    if (e is StateError) {
+      final message = e.message.toString();
+
+      if (message.trim().isNotEmpty) {
+        return message;
+      }
+    }
+
+    return 'ط­طµظ„ ط®ط·ط£طŒ ط­ط§ظˆظ„ ظ…ط±ط© طھط§ظ†ظٹط©';
+  }
+}
+
+=== FILE: lib\ui\admin\admin_payments_screen.dart ===
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:provider/provider.dart';
+
+import '../../core/theme/app_colors.dart';
+import '../../core/utils/money.dart';
+import '../../core/widgets/app_widgets.dart';
+import '../../models/payment_models.dart';
+import '../../providers/payments_provider.dart';
+
+class AdminPaymentsBody extends StatefulWidget {
+  const AdminPaymentsBody({super.key});
+
+  @override
+  State<AdminPaymentsBody> createState() => _AdminPaymentsBodyState();
+}
+
+class _AdminPaymentsBodyState extends State<AdminPaymentsBody> {
+  late final Stream<List<PaymentItem>> _stream;
+
+  @override
+  void initState() {
+    super.initState();
+    _stream = context.read<PaymentsProvider>().reviewQueue();
+  }
+
+  @override
+  Widget build(BuildContext context) => StreamBuilder<List<PaymentItem>>(
+        stream: _stream,
+        builder: (context, snap) {
+          if (snap.hasError) {
+            return const EmptyState(
+                icon: Icons.lock_outline, text: 'ظ…ط´ ظ…ط³ظ…ظˆط­ ظ„ظƒ طھط´ظˆظپ ط§ظ„طµظپط­ط© ط¯ظٹ');
+          }
+          if (!snap.hasData) {
+            return const Center(child: CircularProgressIndicator());
+          }
+          final items = snap.data!;
+          if (items.isEmpty) {
+            return const EmptyState(
+                icon: Icons.task_alt, text: 'ظ…ظپظٹط´ طھط­ظˆظٹظ„ط§طھ ط¨طھط³طھظ†ظ‰ ظ…ط±ط§ط¬ط¹ط©');
+          }
+          return ListView.builder(
+            padding: const EdgeInsets.all(12),
+            itemCount: items.length,
+            itemBuilder: (_, i) => _PaymentCard(item: items[i]),
+          );
+        },
+      );
+}
+
+class _PaymentCard extends StatefulWidget {
+  final PaymentItem item;
+  const _PaymentCard({required this.item});
+
+  @override
+  State<_PaymentCard> createState() => _PaymentCardState();
+}
+
+class _PaymentCardState extends State<_PaymentCard> {
+  String get _methodLabel => switch (widget.item.method) {
+        'instapay' => 'ط¥ظ†ط³طھط§ ط¨ط§ظٹ',
+        'wallet' => 'ظ…ط­ظپط¸ط©',
+        'fawry' => 'ظپظˆط±ظٹ',
+        _ => widget.item.method,
+      };
+
+  Future<void> _decide(bool approve) async {
+    final p = context.read<PaymentsProvider>();
+    var reason = '';
+    if (!approve) {
+      final r = await _askReason();
+      if (r == null) return;
+      reason = r;
+    }
+    try {
+      await p.review(
+        paymentId: widget.item.id,
+        approve: approve,
+        reason: reason,
+      );
+      if (mounted) {
+        showMsg(
+          context,
+          approve
+              ? 'طھظ…طھ ط§ظ„ظ…ظˆط§ظپظ‚ط© ظˆظپطھط­ ط§ظ„طھظˆط§طµظ„ ط¨ظٹظ† ط§ظ„ط·ط±ظپظٹظ†'
+              : 'طھظ… ط§ظ„ط±ظپط¶ ظˆط¥ط¨ظ‚ط§ط، ط§ظ„ط§طھظپط§ظ‚ ظ…ط؛ظ„ظ‚ظ‹ط§',
+        );
+      }
+    } catch (e) {
+      if (mounted) showMsg(context, PaymentsProvider.errorText(e));
+    }
+  }
+
+  Future<void> _showReceipt() async {
+    final p = context.read<PaymentsProvider>();
+    try {
+      final bytes = await p.receiptBytes(widget.item.id);
+      if (!mounted) return;
+      if (bytes == null) {
+        showMsg(context, 'ظ…ظپظٹط´ طµظˆط±ط© ط¥ظٹطµط§ظ„ ظ„ظ„ط·ظ„ط¨ ط¯ظ‡');
+        return;
+      }
+      await showDialog<void>(
+        context: context,
+        builder: (ctx) => Dialog(
+          child: InteractiveViewer(child: Image.memory(bytes)),
+        ),
+      );
+    } catch (e) {
+      if (mounted) showMsg(context, PaymentsProvider.errorText(e));
+    }
+  }
+
+  Future<String?> _askReason() {
+    final c = TextEditingController();
+    return showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('ط³ط¨ط¨ ط§ظ„ط±ظپط¶'),
+        content: TextField(
+          controller: c,
+          decoration:
+              const InputDecoration(labelText: 'ظ…ط«ظ„ط§ظ‹: ط§ظ„طھط­ظˆظٹظ„ ظ„ظ… ظٹطµظ„ ط¨ط¹ط¯'),
+        ),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx), child: const Text('ط¥ظ„ط؛ط§ط،')),
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, c.text.trim()),
+              child: const Text('ط±ظپط¶')),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final it = widget.item;
+    final busy = context.watch<PaymentsProvider>().busy;
+    return Card(
+      color: AppColors.surface,
+      margin: const EdgeInsets.only(bottom: 12),
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              it.amount > 0
+                  ? '${Money.egp(it.amount)} â€¢ $_methodLabel'
+                  : 'طھط­ظˆظٹظ„ $_methodLabel',
+              style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              it.role == 'buyer' ? 'ط¹ظ…ظˆظ„ط© ط§ظ„ط·ط±ظپ ط§ظ„ط·ط§ظ„ط¨' : 'ط¹ظ…ظˆظ„ط© طµط§ط­ط¨ ط§ظ„ط®ط¯ظ…ط©',
+              style: const TextStyle(color: AppColors.muted, fontSize: 12),
+            ),
+            if (it.userEmail.isNotEmpty) ...[
+              const SizedBox(height: 4),
+              Text(
+                'ط§ظ„ظ…ط³طھط®ط¯ظ…: ${it.userEmail}',
+                style: const TextStyle(color: AppColors.muted, fontSize: 12),
+              ),
+            ],
+            if (it.dealId.isNotEmpty) ...[
+              const SizedBox(height: 4),
+              Text(
+                'ط±ظ‚ظ… ط§ظ„ط§طھظپط§ظ‚: ${it.dealId}',
+                style: const TextStyle(color: AppColors.muted, fontSize: 12),
+              ),
+            ],
+            if (it.reference.isNotEmpty) ...[
+              const SizedBox(height: 6),
+              Row(
+                children: [
+                  Expanded(
+                    child: Directionality(
+                      textDirection: TextDirection.ltr,
+                      child: SelectableText('ط±ظ‚ظ… ط§ظ„ط¹ظ…ظ„ظٹط©: ${it.reference}'),
+                    ),
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.copy, size: 18),
+                    onPressed: () {
+                      Clipboard.setData(ClipboardData(text: it.reference));
+                      showMsg(context, 'طھظ… ظ†ط³ط® ط±ظ‚ظ… ط§ظ„ط¹ظ…ظ„ظٹط©');
+                    },
+                  ),
+                ],
+              ),
+            ],
+            if (it.note.isNotEmpty) ...[
+              const SizedBox(height: 4),
+              Text(
+                'ظ…ظ„ط­ظˆط¸ط©: ${it.note}',
+                style: const TextStyle(color: AppColors.orange),
+              ),
+            ],
+            if (it.isManual)
+              Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: TextButton.icon(
+                  onPressed: _showReceipt,
+                  icon: const Icon(Icons.receipt_long_outlined, size: 18),
+                  label: const Text('ط¹ط±ط¶ طµظˆط±ط© ط§ظ„ط¥ظٹطµط§ظ„'),
+                ),
+              ),
+            const SizedBox(height: 12),
+            if (it.canReview)
+              Row(
+                children: [
+                  Expanded(
+                    child: ElevatedButton(
+                      onPressed: busy ? null : () => _decide(true),
+                      child: const Text('ظ…ظˆط§ظپظ‚ط© ظˆظپطھط­ ط§ظ„طھظˆط§طµظ„'),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: OutlinedButton(
+                      onPressed: busy ? null : () => _decide(false),
+                      child: const Text('ط±ظپط¶'),
+                    ),
+                  ),
+                ],
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+=== FILE: lib\ui\auth\login_screen.dart ===
+import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+
+import '../../core/config/assets_app.dart';
+import '../../core/routes/app_routes.dart';
+import '../../core/theme/app_colors.dart';
+import '../../core/utils/validators.dart';
+import '../../core/widgets/app_widgets.dart';
+import '../../providers/auth_provider.dart';
+
+class LoginScreen extends StatefulWidget {
+  const LoginScreen({super.key});
+
+  @override
+  State<LoginScreen> createState() => _LoginScreenState();
+}
+
+class _LoginScreenState extends State<LoginScreen> {
+  final _form = GlobalKey<FormState>();
+  final _email = TextEditingController();
+  final _pass = TextEditingController();
+  bool _hide = true;
+
+  @override
+  void dispose() {
+    _email.dispose();
+    _pass.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    if (!_form.currentState!.validate()) return;
+    final auth = context.read<AuthProvider>();
+    final ok = await auth.login(_email.text, _pass.text);
+    if (!mounted) return;
+    if (ok) {
+      Navigator.pushReplacementNamed(context, AppRoutes.landingFor(auth));
+    } else {
+      showMsg(context, auth.error ?? 'طھط¹ط°ط± طھط³ط¬ظٹظ„ ط§ظ„ط¯ط®ظˆظ„');
+    }
+  }
+
+  Future<void> _resetPass() async {
+    final email = _email.text.trim();
+    if (!Validators.isGmail(email)) {
+      showMsg(context, 'ط§ظƒطھط¨ ط¨ط±ظٹط¯ Gmail طµط­ظٹط­ ط£ظˆظ„ط§ظ‹ ظ„ط§ط³طھط¹ط§ط¯ط© ظƒظ„ظ…ط© ط§ظ„ظ…ط±ظˆط±');
+      return;
+    }
+    final auth = context.read<AuthProvider>();
+    final ok = await auth.resetPassword(email);
+    if (!mounted) return;
+    showMsg(
+      context,
+      ok ? 'طھظ… ط¥ط±ط³ط§ظ„ ط±ط§ط¨ط· ط§ط³طھط¹ط§ط¯ط© ظƒظ„ظ…ط© ط§ظ„ظ…ط±ظˆط± ظ„ط¨ط±ظٹط¯ظƒ'
+         : (auth.error ?? 'طھط¹ط°ط± ط¥ط±ط³ط§ظ„ ط§ظ„ط±ط§ط¨ط·'),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final auth = context.watch<AuthProvider>();
+    return Scaffold(
+      body: Stack(
+        children: [
+          Positioned(
+            top: -90,
+            left: -70,
+            child: Container(
+              width: 280,
+              height: 280,
+              decoration: const BoxDecoration(
+                shape: BoxShape.circle,
+                gradient: AppColors.gradient,
+              ),
+            ),
+          ),
+          Positioned(
+            bottom: -100,
+            right: -80,
+            child: Container(
+              width: 240,
+              height: 240,
+              decoration: const BoxDecoration(
+                shape: BoxShape.circle,
+                color: AppColors.orangeSoft,
+              ),
+            ),
+          ),
+          SafeArea(
+            child: Center(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.all(24),
+                child: Container(
+                  padding: const EdgeInsets.all(24),
+                  decoration: BoxDecoration(
+                    color: AppColors.surfaceGlass,
+                    borderRadius: BorderRadius.circular(32),
+                    border: Border.all(color: AppColors.border),
+                  ),
+                  child: Form(
+                    key: _form,
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Image.asset(AssetsApp.logo, width: 80),
+                        const SizedBox(height: 12),
+                        const Text(
+                          'ط£ظ‡ظ„ط§ظ‹ ط¨ظٹظƒ ظپظٹ ط®ط¯ظ…ط§طھ',
+                          style: TextStyle(
+                              fontSize: 24, fontWeight: FontWeight.w800),
+                        ),
+                        const SizedBox(height: 4),
+                        const Text('ط³ط¬ظ‘ظ„ ط¯ط®ظˆظ„ظƒ ط¨ط­ط³ط§ط¨ Gmail',
+                            style: TextStyle(color: AppColors.muted)),
+                        const SizedBox(height: 24),
+                        TextFormField(
+                          controller: _email,
+                          keyboardType: TextInputType.emailAddress,
+                          textDirection: TextDirection.ltr,
+                          autofillHints: const [AutofillHints.email],
+                          decoration: const InputDecoration(
+                            labelText: 'Gmail',
+                            prefixIcon: Icon(Icons.mail_outline),
+                          ),
+                          validator: Validators.gmail,
+                        ),
+                        const SizedBox(height: 14),
+                        TextFormField(
+                          controller: _pass,
+                          obscureText: _hide,
+                          textDirection: TextDirection.ltr,
+                          autofillHints: const [AutofillHints.password],
+                          decoration: InputDecoration(
+                            labelText: 'ظƒظ„ظ…ط© ط§ظ„ظ…ط±ظˆط±',
+                            prefixIcon: const Icon(Icons.lock_outline),
+                            suffixIcon: IconButton(
+                              icon: Icon(_hide
+                                  ? Icons.visibility_off
+                                  : Icons.visibility),
+                              onPressed: () => setState(() => _hide = !_hide),
+                            ),
+                          ),
+                          validator: (v) =>
+                              (v ?? '').length < 8 ? 'ظ¨ ط£ط­ط±ظپ ط¹ظ„ظ‰ ط§ظ„ط£ظ‚ظ„' : null,
+                        ),
+                        Align(
+                          alignment: AlignmentDirectional.centerEnd,
+                          child: TextButton(
+                            onPressed: auth.loading ? null : _resetPass,
+                            child: const Text('ظ†ط³ظٹطھ ظƒظ„ظ…ط© ط§ظ„ظ…ط±ظˆط±طں'),
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        BusyButton(
+                            label: 'ط¯ط®ظˆظ„',
+                            busy: auth.loading,
+                            onPressed: _submit),
+                        TextButton(
+                          onPressed: () => Navigator.pushNamed(
+                              context, AppRoutes.register),
+                          child: const Text('ظ…ط¹ظ†ط¯ظƒط´ ط­ط³ط§ط¨طں ط£ظ†ط´ط¦ ط­ط³ط§ط¨ ط¬ط¯ظٹط¯'),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+=== FILE: lib\ui\auth\register_screen.dart ===
+import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+
+import '../../core/routes/app_routes.dart';
+import '../../core/utils/validators.dart';
+import '../../core/widgets/app_widgets.dart';
+import '../../providers/auth_provider.dart';
+
+class RegisterScreen extends StatefulWidget {
+  const RegisterScreen({super.key});
+
+  @override
+  State<RegisterScreen> createState() => _RegisterScreenState();
+}
+
+class _RegisterScreenState extends State<RegisterScreen> {
+  final _form = GlobalKey<FormState>();
+  final _name = TextEditingController();
+  final _email = TextEditingController();
+  final _pass = TextEditingController();
+
+  @override
+  void dispose() {
+    _name.dispose();
+    _email.dispose();
+    _pass.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    if (!_form.currentState!.validate()) return;
+    final auth = context.read<AuthProvider>();
+    final ok = await auth.register(_name.text, _email.text, _pass.text);
+    if (!mounted) return;
+    if (ok) {
+      // Account is created and signed in; next step is confirming the email.
+      Navigator.pushNamedAndRemoveUntil(
+          context, AppRoutes.verify, (route) => false);
+    } else {
+      showMsg(context, auth.error ?? 'طھط¹ط°ط± ط¥ظ†ط´ط§ط، ط§ظ„ط­ط³ط§ط¨');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final auth = context.watch<AuthProvider>();
+    return Scaffold(
+      appBar: AppBar(
+        backgroundColor: Colors.transparent,
+        title: const Text('ط­ط³ط§ط¨ ط¬ط¯ظٹط¯'),
+      ),
+      body: Form(
+        key: _form,
+        child: ListView(
+          padding: const EdgeInsets.all(24),
+          children: [
+            TextFormField(
+              controller: _name,
+              decoration: const InputDecoration(
+                labelText: 'ط§ظ„ط§ط³ظ…',
+                prefixIcon: Icon(Icons.person_outline),
+              ),
+              validator: Validators.name,
+            ),
+            const SizedBox(height: 14),
+            TextFormField(
+              controller: _email,
+              textDirection: TextDirection.ltr,
+              keyboardType: TextInputType.emailAddress,
+              decoration: const InputDecoration(
+                labelText: 'Gmail',
+                prefixIcon: Icon(Icons.mail_outline),
+              ),
+              validator: Validators.gmail,
+            ),
+            const SizedBox(height: 14),
+            TextFormField(
+              controller: _pass,
+              obscureText: true,
+              textDirection: TextDirection.ltr,
+              decoration: const InputDecoration(
+                labelText: 'ظƒظ„ظ…ط© ط§ظ„ظ…ط±ظˆط± (ظ¨ ط£ط­ط±ظپ + ط­ط±ظˆظپ ظˆط£ط±ظ‚ط§ظ…)',
+                prefixIcon: Icon(Icons.lock_outline),
+              ),
+              validator: Validators.password,
+            ),
+            const SizedBox(height: 24),
+            BusyButton(
+                label: 'ط¥ظ†ط´ط§ط، ط§ظ„ط­ط³ط§ط¨', busy: auth.loading, onPressed: _submit),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+=== FILE: lib\ui\auth\verify_email_screen.dart ===
+import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+
+import '../../core/routes/app_routes.dart';
+import '../../core/theme/app_colors.dart';
+import '../../core/widgets/app_widgets.dart';
+import '../../providers/auth_provider.dart';
+
+/// Real accounts only: the server rules require a verified email before
+/// anyone can post, chat or make a deal. This stops fake/bot accounts.
+class VerifyEmailScreen extends StatefulWidget {
+  const VerifyEmailScreen({super.key});
+
+  @override
+  State<VerifyEmailScreen> createState() => _VerifyEmailScreenState();
+}
+
+class _VerifyEmailScreenState extends State<VerifyEmailScreen> {
+  bool _checking = false;
+
+  Future<void> _check() async {
+    setState(() => _checking = true);
+    final auth = context.read<AuthProvider>();
+    final ok = await auth.refreshVerification();
+    if (!mounted) return;
+    setState(() => _checking = false);
+    if (ok) {
+      Navigator.pushReplacementNamed(context, AppRoutes.home);
+    } else {
+      showMsg(context, 'ظ„ط³ظ‡ ظ…ط§طھط£ظƒط¯ط´طŒ ط§ظپطھط­ ط§ظ„ط±ط§ط¨ط· ظپظٹ ط¨ط±ظٹط¯ظƒ ظˆط§ط±ط¬ط¹ ظ‡ظ†ط§');
+    }
+  }
+
+  Future<void> _resend() async {
+    final auth = context.read<AuthProvider>();
+    final ok = await auth.resendVerification();
+    if (!mounted) return;
+    showMsg(context,
+        ok ? 'طھظ… ط¥ط±ط³ط§ظ„ ط±ط³ط§ظ„ط© ط§ظ„طھط£ظƒظٹط¯' : (auth.error ?? 'طھط¹ط°ط± ط§ظ„ط¥ط±ط³ط§ظ„'));
+  }
+
+  Future<void> _logout() async {
+    final nav = Navigator.of(context);
+    await context.read<AuthProvider>().logout();
+    nav.pushNamedAndRemoveUntil(AppRoutes.login, (route) => false);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final auth = context.watch<AuthProvider>();
+    return Scaffold(
+      body: SafeArea(
+        child: Center(
+          child: Padding(
+            padding: const EdgeInsets.all(28),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Icon(Icons.mark_email_unread_outlined,
+                    size: 72, color: AppColors.teal),
+                const SizedBox(height: 18),
+                const Text('ط£ظƒظ‘ط¯ ط¨ط±ظٹط¯ظƒ ط§ظ„ط¥ظ„ظƒطھط±ظˆظ†ظٹ',
+                    style:
+                        TextStyle(fontSize: 22, fontWeight: FontWeight.w800)),
+                const SizedBox(height: 10),
+                Text(
+                  'ط¨ط¹طھظ†ط§ظ„ظƒ ط±ط³ط§ظ„ط© ط¹ظ„ظ‰ ${auth.user?.email ?? ''}\n'
+                  'ط§ظپطھط­ ط§ظ„ط±ط§ط¨ط· ط§ظ„ظ„ظٹ ظپظٹظ‡ط§ ظˆط¨ط¹ط¯ظٹظ† ط§ط¶ط؛ط· "طھط£ظƒط¯طھ".',
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(color: AppColors.muted),
+                ),
+                const SizedBox(height: 28),
+                BusyButton(
+                    label: 'طھط£ظƒط¯طھ', busy: _checking, onPressed: _check),
+                TextButton(
+                    onPressed: auth.loading ? null : _resend,
+                    child: const Text('ط¥ط¹ط§ط¯ط© ط¥ط±ط³ط§ظ„ ط§ظ„ط±ط³ط§ظ„ط©')),
+                TextButton(
+                    onPressed: _logout, child: const Text('طھط³ط¬ظٹظ„ ط§ظ„ط®ط±ظˆط¬')),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+=== FILE: lib\ui\chat\chat_screen.dart ===
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+
+import '../../core/config/app_config.dart';
+import '../../core/theme/app_colors.dart';
+import '../../core/utils/money.dart';
+import '../../core/utils/validators.dart';
+import '../../core/widgets/app_widgets.dart';
+import '../../models/deal.dart';
+import '../../providers/auth_provider.dart';
+import '../../providers/chat_provider.dart';
+import '../../providers/deals_provider.dart';
+import '../deals/deal_card.dart';
+import '../deals/phone_dialog.dart';
+
+/// Everything the chat needs to open, whether it comes from a listing card
+/// or from the inbox.
+class ChatArgs {
+  final String chatId;
+  final String listingId;
+  final String listingTitle;
+  final String peerId;
+  final String peerName;
+
+  const ChatArgs({
+    required this.chatId,
+    required this.listingId,
+    required this.listingTitle,
+    required this.peerId,
+    required this.peerName,
+  });
+}
+
+class ChatScreen extends StatefulWidget {
+  final ChatArgs args;
+  const ChatScreen({super.key, required this.args});
+
+  @override
+  State<ChatScreen> createState() => _ChatScreenState();
+}
+
+class _ChatScreenState extends State<ChatScreen> {
+  final _ctrl = TextEditingController();
+  final _scroll = ScrollController();
+  late final String _me;
+  late final Stream<QuerySnapshot<Map<String, dynamic>>> _messages;
+  late final Stream<List<Deal>> _deals;
+  bool _sending = false;
+
+  ChatArgs get a => widget.args;
+  String get _peerLabel => a.peerName.trim().isEmpty ? 'ظ…ط³طھط®ط¯ظ…' : a.peerName.trim();
+
+  @override
+  void initState() {
+    super.initState();
+    _me = context.read<AuthProvider>().uid;
+    _messages = context.read<ChatProvider>().messages(a.chatId);
+    _deals = context.read<DealsProvider>().forChat(a.chatId);
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  void _scrollToBottom() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_scroll.hasClients) {
+        _scroll.animateTo(
+          _scroll.position.maxScrollExtent,
+          duration: const Duration(milliseconds: 250),
+          curve: Curves.easeOut,
+        );
+      }
+    });
+  }
+
+  Future<void> _send() async {
+    final t = _ctrl.text.trim();
+    if (t.isEmpty || _me.isEmpty || _sending) return;
+    setState(() => _sending = true);
+    try {
+      await context.read<ChatProvider>().send(
+            chatId: a.chatId,
+            listingId: a.listingId,
+            listingTitle: a.listingTitle,
+            peerId: a.peerId,
+            peerName: a.peerName,
+            text: t,
+          );
+      _ctrl.clear();
+      _scrollToBottom();
+    } on ContactBlockedException {
+      if (mounted) {
+        showMsg(context,
+            'ظ…ظ…ظ†ظˆط¹ ط¥ط±ط³ط§ظ„ ط£ط±ظ‚ط§ظ… ط£ظˆ ط±ظˆط§ط¨ط· ظ‡ظ†ط§. ط§طھظپظ‚ظˆط§ ط¹ظ„ظ‰ ط§ظ„ط³ط¹ط± ظ…ظ† ط²ط± "ط§طھظپط§ظ‚" ظˆظ‡ظٹط¸ظ‡ط±ظ„ظƒظ… ط±ظ‚ظ… ط¨ط¹ط¶ ط¨ط¹ط¯ ط§ظ„طھط£ظƒظٹط¯.');
+      }
+    } catch (_) {
+      if (mounted) {
+        showMsg(context, 'طھط¹ط°ط± ط¥ط±ط³ط§ظ„ ط§ظ„ط±ط³ط§ظ„ط©. طھط£ظƒط¯ ظ…ظ† طھط£ظƒظٹط¯ ط¨ط±ظٹط¯ظƒ ظˆط§ظ„ط§طھطµط§ظ„.');
+      }
+    } finally {
+      if (mounted) setState(() => _sending = false);
+    }
+  }
+
+  Future<void> _proposeDeal() async {
+    final provider = context.read<DealsProvider>();
+    if (!await ensurePhone(context)) {
+      if (mounted) showMsg(context, 'ظ„ط§ط²ظ… طھط³ط¬ظ„ ط±ظ‚ظ…ظƒ ط§ظ„ط£ظˆظ„');
+      return;
+    }
+    if (!mounted) return;
+    final price = await _askPrice();
+    if (price == null) return;
+    try {
+      await provider.propose(chatId: a.chatId, price: price);
+    } catch (e) {
+      if (mounted) showMsg(context, DealsProvider.errorText(e));
+    }
+  }
+
+  Future<double?> _askPrice() {
+    final ctrl = TextEditingController();
+    final form = GlobalKey<FormState>();
+    return showDialog<double>(
+      context: context,
+      builder: (ctx) {
+        var preview = '';
+        return StatefulBuilder(
+          builder: (ctx, setLocal) => AlertDialog(
+            title: const Text('ط§طھظپط§ظ‚ ط¹ظ„ظ‰ ط§ظ„ط³ط¹ط±'),
+            content: Form(
+              key: form,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  TextFormField(
+                    controller: ctrl,
+                    autofocus: true,
+                    keyboardType: TextInputType.number,
+                    decoration:
+                        const InputDecoration(labelText: 'ط§ظ„ط³ط¹ط± ط§ظ„ظ…طھظپظ‚ ط¹ظ„ظٹظ‡ (ط¬ظ†ظٹظ‡)'),
+                    onChanged: (v) {
+                      final p = Validators.parsePrice(v);
+                      setLocal(() => preview =
+                          p == null ? '' : feeExplanation(p));
+                    },
+                    validator: (v) {
+                      final p = Validators.parsePrice(v);
+                      if (p == null) return 'ط§ظƒطھط¨ ط³ط¹ط± ط£ظƒط¨ط± ظ…ظ† طµظپط±';
+                      if (p > AppConfig.maxPrice) return 'ط§ظ„ط³ط¹ط± ظƒط¨ظٹط± ط¬ط¯ظ‹ط§';
+                      return null;
+                    },
+                  ),
+                  if (preview.isNotEmpty) ...[
+                    const SizedBox(height: 12),
+                    Text(preview,
+                        style: const TextStyle(
+                            fontSize: 12, color: AppColors.muted, height: 1.5)),
+                  ],
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                  onPressed: () => Navigator.pop(ctx),
+                  child: const Text('ط¥ظ„ط؛ط§ط،')),
+              TextButton(
+                onPressed: () {
+                  if (form.currentState!.validate()) {
+                    Navigator.pop(ctx, Validators.parsePrice(ctrl.text));
+                  }
+                },
+                child: const Text('ط¥ط±ط³ط§ظ„ ط§ظ„ط§ظ‚طھط±ط§ط­'),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        backgroundColor: Colors.transparent,
+        title: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(_peerLabel, style: const TextStyle(fontSize: 16)),
+            Text(a.listingTitle,
+                style: const TextStyle(fontSize: 12, color: AppColors.muted)),
+          ],
+        ),
+      ),
+      body: Column(
+        children: [
+          _dealArea(),
+          Expanded(child: _messageList()),
+          _composer(),
+        ],
+      ),
+    );
+  }
+
+  /// Latest deal card (or a hint + the "ط§طھظپط§ظ‚" button when there is none).
+  Widget _dealArea() => StreamBuilder<List<Deal>>(
+        stream: _deals,
+        builder: (context, snap) {
+          final deals = snap.data ?? const <Deal>[];
+          final latest = deals.isEmpty ? null : deals.first;
+          final open = latest != null &&
+              (latest.status == DealStatus.proposed ||
+                  latest.status == DealStatus.accepted);
+          return Column(
+            children: [
+              if (latest != null) DealCard(deal: latest),
+              if (!open)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          'ط§طھظپظ‚ظˆط§ ط¹ظ„ظ‰ ط§ظ„ط³ط¹ط± ظ…ظ† ظ‡ظ†ط§. ط¹ظ…ظˆظ„ط© ${Money.ratePercent()} ط¹ظ„ظ‰ ظƒظ„ ط·ط±ظپطŒ ظˆط£ط±ظ‚ط§ظ… ط§ظ„ظ…ظˆط¨ط§ظٹظ„ ط¨طھط¸ظ‡ط± ط¨ط¹ط¯ ط§ظ„طھط£ظƒظٹط¯.',
+                          style: const TextStyle(
+                              fontSize: 12, color: AppColors.muted, height: 1.4),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      FilledButton.icon(
+                        onPressed: _proposeDeal,
+                        icon: const Icon(Icons.handshake_outlined, size: 18),
+                        label: const Text('ط§طھظپط§ظ‚'),
+                      ),
+                    ],
+                  ),
+                ),
+            ],
+          );
+        },
+      );
+
+  Widget _messageList() => StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+        stream: _messages,
+        builder: (_, s) {
+          if (s.hasError) {
+            return const EmptyState(
+                icon: Icons.cloud_off, text: 'طھط¹ط°ط± طھط­ظ…ظٹظ„ ط§ظ„ط±ط³ط§ط¦ظ„');
+          }
+          if (s.connectionState == ConnectionState.waiting && !s.hasData) {
+            return const Center(child: CircularProgressIndicator());
+          }
+          final docs = s.data?.docs ?? [];
+          if (docs.isEmpty) {
+            return const EmptyState(
+                icon: Icons.chat_outlined, text: 'ط§ط¨ط¯ط£ ط§ظ„ظ…ط­ط§ط¯ط«ط© ط§ظ„ط¢ظ†');
+          }
+          _scrollToBottom();
+          return ListView.builder(
+            controller: _scroll,
+            padding: const EdgeInsets.all(16),
+            itemCount: docs.length,
+            itemBuilder: (_, i) {
+              final m = docs[i].data();
+              final mine = m['from'] == _me;
+              return Align(
+                alignment: mine
+                    ? AlignmentDirectional.centerEnd
+                    : AlignmentDirectional.centerStart,
+                child: Container(
+                  constraints: BoxConstraints(
+                      maxWidth: MediaQuery.of(context).size.width * .75),
+                  margin: const EdgeInsets.symmetric(vertical: 4),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                  decoration: BoxDecoration(
+                    gradient: mine ? AppColors.gradient : null,
+                    color: mine ? null : AppColors.card,
+                    borderRadius: BorderRadius.circular(18),
+                  ),
+                  child: Text('${m['text'] ?? ''}'),
+                ),
+              );
+            },
+          );
+        },
+      );
+
+  Widget _composer() => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: _ctrl,
+                  maxLength: AppConfig.maxMessageLength,
+                  onSubmitted: (_) => _send(),
+                  decoration: const InputDecoration(
+                    hintText: 'ط§ظƒطھط¨ ط±ط³ط§ظ„ط©...',
+                    counterText: '',
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              IconButton.filled(
+                onPressed: _sending ? null : _send,
+                icon: const Icon(Icons.send),
+              ),
+            ],
+          ),
+        ),
+      );
+}
+
+=== FILE: lib\ui\deals\deals_tab.dart ===
+import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+
+import '../../core/widgets/app_widgets.dart';
+import '../../models/deal.dart';
+import '../../providers/deals_provider.dart';
+import 'deal_card.dart';
+
+class DealsTab extends StatelessWidget {
+  const DealsTab({super.key});
+
+  @override
+  Widget build(BuildContext context) => StreamBuilder<List<Deal>>(
+        stream: context.read<DealsProvider>().mine(),
+        builder: (context, snap) {
+          if (snap.hasError) {
+            return const EmptyState(
+                icon: Icons.cloud_off, text: 'طھط¹ط°ط± طھط­ظ…ظٹظ„ ط§ظ„ط§طھظپط§ظ‚ط§طھ');
+          }
+          if (!snap.hasData) {
+            return const Center(child: CircularProgressIndicator());
+          }
+          final deals = snap.data!;
+          if (deals.isEmpty) {
+            return const EmptyState(
+              icon: Icons.handshake_outlined,
+              text: 'ظ„ط³ظ‡ ظ…ظپظٹط´ ط§طھظپط§ظ‚ط§طھ.\nط§ط¨ط¯ط£ ظ…ط­ط§ط¯ط«ط© ظˆط§طھظپظ‚ ط¹ظ„ظ‰ ط§ظ„ط³ط¹ط± ظ…ظ† ط¬ظˆظ‡ ط§ظ„ط´ط§طھ.',
+            );
+          }
+          return ListView.builder(
+            padding: const EdgeInsets.only(top: 12, bottom: 24),
+            itemCount: deals.length,
+            itemBuilder: (_, i) => DealCard(deal: deals[i], showTitle: true),
+          );
+        },
+      );
+}
+
+=== FILE: lib\ui\deals\deal_card.dart ===
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:provider/provider.dart';
+import 'package:url_launcher/url_launcher.dart';
+
+import '../../core/theme/app_colors.dart';
+import '../../core/utils/money.dart';
+import '../../core/widgets/app_widgets.dart';
+import '../../models/deal.dart';
+import '../../providers/auth_provider.dart';
+import '../../providers/deals_provider.dart';
+import 'pay_sheet.dart';
+import 'phone_dialog.dart';
+
+class DealCard extends StatelessWidget {
+  final Deal deal;
+  final bool showTitle;
+
+  const DealCard({super.key, required this.deal, this.showTitle = false});
+
+  @override
+  Widget build(BuildContext context) {
+    final me = context.watch<AuthProvider>().uid;
+    final busy = context.watch<DealsProvider>().busy;
+    final other = deal.otherName(me).trim().isEmpty
+        ? 'ط§ظ„ط·ط±ظپ ط§ظ„طھط§ظ†ظٹ'
+        : deal.otherName(me).trim();
+
+    return Container(
+      margin: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: AppColors.border),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (showTitle) ...[
+            Text(deal.listingTitle,
+                style: const TextStyle(fontWeight: FontWeight.w800)),
+            Text('ظ…ط¹ $other',
+                style: const TextStyle(color: AppColors.muted, fontSize: 12)),
+            const SizedBox(height: 8),
+          ],
+          Row(
+            children: [
+              const Icon(Icons.handshake_outlined, size: 20),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text('ط§ظ„ط§طھظپط§ظ‚: ${Money.egp(deal.price)}',
+                    style: const TextStyle(fontWeight: FontWeight.w700)),
+              ),
+              _StatusChip(deal.status),
+            ],
+          ),
+          const SizedBox(height: 10),
+          ..._body(context, me, other, busy),
+        ],
+      ),
+    );
+  }
+
+  List<Widget> _body(BuildContext context, String me, String other, bool busy) {
+    switch (deal.status) {
+      case DealStatus.proposed:
+        if (deal.proposedBy == me) {
+          return [_note('ظپظٹ ط§ظ†طھط¸ط§ط± ط±ط¯ $other ط¹ظ„ظ‰ ط§ظ„ط§طھظپط§ظ‚.')];
+        }
+        return [
+          _note('$other ط§ظ‚طھط±ط­ ط§ظ„ط§طھظپط§ظ‚ ط¯ظ‡. ظ„ظˆ ظˆط§ظپظ‚طھطŒ ظٹطھظ… ط¥ط±ط³ط§ظ„ ط¨ظٹط§ظ†ط§طھ ط§ظ„طھط­ظˆظٹظ„ '
+              'ظˆظ…ط±ط§ط¬ط¹ط© ط§ظ„ط¥ط¯ط§ط±ط© (${Money.ratePercent()} â€¢ ${Money.egp(deal.feeOf(me))} ط¹ظ„ظٹظƒ) '
+              'ظ‚ط¨ظ„ ظپطھط­ ط¨ظٹط§ظ†ط§طھ ط§ظ„طھظˆط§طµظ„.'),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(
+                child: ElevatedButton(
+                  onPressed: busy ? null : () => _respond(context, true),
+                  child: const Text('ظ…ظˆط§ظپظ‚'),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: OutlinedButton(
+                  onPressed: busy ? null : () => _respond(context, false),
+                  child: const Text('ط±ظپط¶'),
+                ),
+              ),
+            ],
+          ),
+        ];
+
+      case DealStatus.accepted:
+        final paid = deal.paidBy(me);
+        final pending = deal.pendingBy(me);
+        final otherPaid = deal.paidBy(deal.otherId(me));
+        return [
+          _feeRow('ط¹ظ…ظˆظ„طھظƒ (${Money.ratePercent()})', Money.egp(deal.feeOf(me)),
+              paid),
+          _feeRow('ط¹ظ…ظˆظ„ط© $other', Money.egp(deal.feeOf(deal.otherId(me))),
+              otherPaid),
+          const SizedBox(height: 10),
+          if (pending)
+            _note(
+                'طھظ… ط¥ط±ط³ط§ظ„ ط¨ظٹط§ظ†ط§طھ ط§ظ„طھط­ظˆظٹظ„. ط¨ط§ظ†طھط¸ط§ط± ظ…ظˆط§ظپظ‚ط© ط§ظ„ط¥ط¯ط§ط±ط© ظ„ظپطھط­ ط§ظ„طھظˆط§طµظ„.')
+          else if (!paid)
+            ElevatedButton.icon(
+              onPressed: busy ? null : () => _pay(context),
+              icon: const Icon(Icons.lock),
+              label:
+                  Text('ط¥ط±ط³ط§ظ„ ط¨ظٹط§ظ†ط§طھ ط§ظ„طھط­ظˆظٹظ„ (${Money.egp(deal.feeOf(me))})'),
+            )
+          else
+            _note('ط¨ط§ظ†طھط¸ط§ط± ط§ط¹طھظ…ط§ط¯ ط§ظ„ط¥ط¯ط§ط±ط© ط§ظ„ظ†ظ‡ط§ط¦ظٹ ظ„ظپطھط­ ط¨ظٹط§ظ†ط§طھ ط§ظ„طھظˆط§طµظ„.'),
+        ];
+
+      case DealStatus.unlocked:
+        final phone = deal.contactOf(deal.otherId(me));
+        return [
+          _note('طھظ… ط§ط¹طھظ…ط§ط¯ ط§ظ„طھط­ظˆظٹظ„. ط¨ظٹط§ظ†ط§طھ ط§ظ„طھظˆط§طµظ„ ظ…ط¹ $other:'),
+          const SizedBox(height: 8),
+          if (phone != null && phone.trim().isNotEmpty)
+            Row(
+              children: [
+                Expanded(
+                  child: Directionality(
+                    textDirection: TextDirection.ltr,
+                    child: Text(phone,
+                        style: const TextStyle(
+                            fontSize: 22, fontWeight: FontWeight.w800)),
+                  ),
+                ),
+                IconButton(
+                  tooltip: 'ظ†ط³ط®',
+                  icon: const Icon(Icons.copy),
+                  onPressed: () async {
+                    await Clipboard.setData(ClipboardData(text: phone));
+                    if (context.mounted) showMsg(context, 'طھظ… ط§ظ„ظ†ط³ط®');
+                  },
+                ),
+                IconButton.filled(
+                  tooltip: 'ط§طھطµط§ظ„',
+                  icon: const Icon(Icons.call),
+                  onPressed: () => _call(context, phone),
+                ),
+              ],
+            )
+          else
+            _note('طھظ… ظپطھط­ ط§ظ„ط§طھظپط§ظ‚طŒ ظˆظ„ظ… ظٹظڈط³ط¬ظ‘ظ„ ط±ظ‚ظ… ظ‡ط§طھظپ ظ„ظ„ط·ط±ظپ ط§ظ„ط¢ط®ط± ط¨ط¹ط¯.'),
+        ];
+
+      case DealStatus.declined:
+        return [_note('طھظ… ط±ظپط¶ ط§ظ„ط§طھظپط§ظ‚. ظ„ط§ ظٹظˆط¬ط¯ طھظˆط§طµظ„ ظ…ط¨ط§ط´ط± ظ…ظپطھظˆط­.')];
+    }
+  }
+
+  Future<void> _respond(BuildContext context, bool accept) async {
+    final provider = context.read<DealsProvider>();
+    if (accept && !await ensurePhone(context)) {
+      if (context.mounted) showMsg(context, 'ظ„ط§ط²ظ… طھط³ط¬ظ„ ط±ظ‚ظ…ظƒ ط§ظ„ط£ظˆظ„');
+      return;
+    }
+    try {
+      await provider.respond(dealId: deal.id, accept: accept);
+    } catch (e) {
+      if (context.mounted) showMsg(context, DealsProvider.errorText(e));
+    }
+  }
+
+  Future<void> _pay(BuildContext context) async {
+    final me = context.read<AuthProvider>().uid;
+    await showPaySheet(context, deal, deal.feeOf(me));
+  }
+
+  Future<void> _call(BuildContext context, String phone) async {
+    final ok = await launchUrl(Uri(scheme: 'tel', path: phone));
+    if (!ok && context.mounted) showMsg(context, 'طھط¹ط°ط± ظپطھط­ ط§ظ„ط§طھطµط§ظ„');
+  }
+
+  Widget _note(String t) =>
+      Text(t, style: const TextStyle(color: AppColors.muted, height: 1.5));
+
+  Widget _feeRow(String label, String value, bool paid) => Padding(
+        padding: const EdgeInsets.symmetric(vertical: 3),
+        child: Row(
+          children: [
+            Icon(paid ? Icons.check_circle : Icons.schedule,
+                size: 18, color: paid ? AppColors.success : AppColors.orange),
+            const SizedBox(width: 8),
+            Expanded(child: Text(label)),
+            Text(value, style: const TextStyle(fontWeight: FontWeight.w700)),
+          ],
+        ),
+      );
+}
+
+class _StatusChip extends StatelessWidget {
+  final DealStatus status;
+  const _StatusChip(this.status);
+
+  @override
+  Widget build(BuildContext context) {
+    final (text, color) = switch (status) {
+      DealStatus.proposed => ('ظ…ظ‚طھط±ط­', AppColors.orange),
+      DealStatus.accepted => ('ط¨ط§ظ†طھط¸ط§ط± ط§ظ„ظ…ظˆط§ظپظ‚ط©', AppColors.blue),
+      DealStatus.unlocked => ('ظ…ط¹طھظ…ط¯', AppColors.success),
+      DealStatus.declined => ('ظ…ط±ظپظˆط¶', AppColors.danger),
+    };
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+      decoration: BoxDecoration(
+        color: color.withAlpha(46),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Text(text,
+          style: TextStyle(
+              color: color, fontSize: 12, fontWeight: FontWeight.w700)),
+    );
+  }
+}
+
+String feeExplanation(double price) {
+  final fee = Money.estimateFee(price);
+  return 'ط¹ظ…ظˆظ„ط© ${Money.ratePercent()} ط¹ظ„ظ‰ ظƒظ„ ط·ط±ظپ: ط¹ظ„ظٹظƒ ${Money.egp(fee)} '
+      'ظˆط¹ظ„ظ‰ ط§ظ„ط·ط±ظپ ط§ظ„طھط§ظ†ظٹ ${Money.egp(fee)}. '
+      'ظ„ظ† ظٹطھظ… ظپطھط­ ط¨ظٹط§ظ†ط§طھ ط§ظ„طھظˆط§طµظ„ ط¥ظ„ط§ ط¨ط¹ط¯ طھط£ظƒظٹط¯ ط§ظ„طھط­ظˆظٹظ„ ظˆظ…ظˆط§ظپظ‚ط© ط§ظ„ط¥ط¯ط§ط±ط©.';
+}
+
+=== FILE: lib\ui\deals\pay_sheet.dart ===
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
+import 'package:flutter/services.dart';
+import 'package:provider/provider.dart';
+
+import '../../core/theme/app_colors.dart';
+import '../../core/utils/money.dart';
+import '../../core/utils/validators.dart';
+import '../../core/widgets/app_widgets.dart';
+import '../../models/deal.dart';
+import '../../models/payment_models.dart';
+import '../../providers/payments_provider.dart';
+
+Future<void> showPaySheet(BuildContext context, Deal deal, double amount) =>
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: AppColors.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+      ),
+      builder: (_) => PaySheet(deal: deal, amount: amount),
+    );
+
+enum _Step { choose, manual }
+
+class PaySheet extends StatefulWidget {
+  final Deal deal;
+  final double amount;
+
+  const PaySheet({super.key, required this.deal, required this.amount});
+
+  @override
+  State<PaySheet> createState() => _PaySheetState();
+}
+
+class _PaySheetState extends State<PaySheet> {
+  _Step _step = _Step.choose;
+  PaymentInfo? _info;
+  String _method = 'instapay';
+  final _ref = TextEditingController();
+  File? _receipt;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  @override
+  void dispose() {
+    _ref.dispose();
+    super.dispose();
+  }
+
+  Future<void> _load() async {
+    final info = await context.read<PaymentsProvider>().loadInfo();
+    if (mounted) setState(() => _info = info);
+  }
+
+  Future<void> _copy(String text) async {
+    await Clipboard.setData(ClipboardData(text: text));
+    if (mounted) showMsg(context, 'طھظ… ط§ظ„ظ†ط³ط®');
+  }
+
+  Future<void> _pickReceipt() async {
+    final x = await ImagePicker().pickImage(
+      source: ImageSource.gallery,
+      maxWidth: 1000,
+      imageQuality: 60,
+    );
+    if (x != null && mounted) setState(() => _receipt = File(x.path));
+  }
+
+  void _startManual(String method) => setState(() {
+        _method = method;
+        _step = _Step.manual;
+      });
+
+  Future<void> _submitManual() async {
+    final ref = Validators.normalizeDigits(_ref.text.trim());
+    if (ref.length < 6) {
+      showMsg(context, 'ط§ظƒطھط¨ ط±ظ‚ظ… ط§ظ„ط¹ظ…ظ„ظٹط© ط£ظˆ ط§ظ„ظ…ط±ط¬ط¹ ط¨ط´ظƒظ„ طµط­ظٹط­');
+      return;
+    }
+    final receipt = _receipt;
+    if (receipt == null) {
+      showMsg(context, 'ط§ط±ظپط¹ طµظˆط±ط© ط¥ظٹطµط§ظ„ ط§ظ„طھط­ظˆظٹظ„');
+      return;
+    }
+
+    final p = context.read<PaymentsProvider>();
+    final messenger = ScaffoldMessenger.of(context);
+    final nav = Navigator.of(context);
+
+    try {
+      await p.submitTransferReference(
+        dealId: widget.deal.id,
+        method: _method,
+        reference: ref,
+        receipt: receipt,
+      );
+      if (!mounted) return;
+      nav.pop();
+      messenger.showSnackBar(
+        const SnackBar(
+          content: Text(
+              'طھظ… ط¥ط±ط³ط§ظ„ ط±ظ‚ظ… ط§ظ„طھط­ظˆظٹظ„. ظ„ظ† ظٹطھظ… ظپطھط­ ط§ظ„طھظˆط§طµظ„ ط¥ظ„ط§ ط¨ط¹ط¯ ظ…ظˆط§ظپظ‚ط© ط§ظ„ط¥ط¯ط§ط±ط©'),
+        ),
+      );
+    } catch (e) {
+      if (mounted) showMsg(context, PaymentsProvider.errorText(e));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final busy = context.watch<PaymentsProvider>().busy;
+    return Padding(
+      padding: EdgeInsets.fromLTRB(
+          20, 18, 20, 20 + MediaQuery.of(context).viewInsets.bottom),
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                if (_step != _Step.choose)
+                  IconButton(
+                    onPressed: busy
+                        ? null
+                        : () => setState(() => _step = _Step.choose),
+                    icon: const Icon(Icons.arrow_forward),
+                  ),
+                Expanded(
+                  child: Text(
+                    'ط§ط¯ظپط¹ ط¹ظ…ظˆظ„طھظƒ: ${Money.egp(widget.amount)}',
+                    style: const TextStyle(
+                        fontSize: 20, fontWeight: FontWeight.w800),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 14),
+            if (_info == null)
+              const Padding(
+                padding: EdgeInsets.all(24),
+                child: Center(child: CircularProgressIndicator()),
+              )
+            else
+              _content(_info!, busy),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _content(PaymentInfo info, bool busy) {
+    switch (_step) {
+      case _Step.choose:
+        return _choose(info);
+      case _Step.manual:
+        return _manual(info, busy);
+    }
+  }
+
+  Widget _choose(PaymentInfo info) {
+    if (!info.hasInstapay && !info.hasWallet) {
+      return const Padding(
+        padding: EdgeInsets.symmetric(vertical: 16),
+        child: Text(
+          'ط¨ظٹط§ظ†ط§طھ ط§ظ„طھط­ظˆظٹظ„ ط؛ظٹط± ظ…ط¶ط¨ظˆط·ط© ط­ط§ظ„ظٹظ‹ط§. ط±ط§ط¬ط¹ ط§ظ„ط¥ط¯ط§ط±ط©.',
+          style: TextStyle(color: AppColors.muted),
+        ),
+      );
+    }
+    return Column(
+      children: [
+        if (info.hasInstapay)
+          _option(
+            icon: Icons.account_balance_outlined,
+            title: 'ط¥ظ†ط³طھط§ ط¨ط§ظٹ',
+            sub:
+                'ط­ظˆظ‘ظ„ ط§ظ„ظ…ط¨ظ„ط؛ ظˆط£ط±ط³ظ„ ط±ظ‚ظ… ط§ظ„ط¹ظ…ظ„ظٹط©. ظٹطھظ… ظپطھط­ ط§ظ„طھظˆط§طµظ„ ط¨ط¹ط¯ ظ…ظˆط§ظپظ‚ط© ط§ظ„ط¥ط¯ط§ط±ط©.',
+            onTap: () => _startManual('instapay'),
+          ),
+        if (info.hasWallet)
+          _option(
+            icon: Icons.phone_android,
+            title: 'ظپظˆط¯ط§ظپظˆظ† ظƒط§ط´ / ظ…ط­ظپط¸ط©',
+            sub:
+                'ط­ظˆظ‘ظ„ ط§ظ„ظ…ط¨ظ„ط؛ ظˆط£ط±ط³ظ„ ط±ظ‚ظ… ط§ظ„ط¹ظ…ظ„ظٹط©. ظٹطھظ… ظپطھط­ ط§ظ„طھظˆط§طµظ„ ط¨ط¹ط¯ ظ…ظˆط§ظپظ‚ط© ط§ظ„ط¥ط¯ط§ط±ط©.',
+            onTap: () => _startManual('wallet'),
+          ),
+      ],
+    );
+  }
+
+  Widget _option({
+    required IconData icon,
+    required String title,
+    required String sub,
+    required VoidCallback onTap,
+  }) =>
+      Card(
+        color: AppColors.card,
+        margin: const EdgeInsets.only(bottom: 10),
+        child: ListTile(
+          onTap: onTap,
+          leading: Icon(icon, color: AppColors.teal),
+          title:
+              Text(title, style: const TextStyle(fontWeight: FontWeight.w700)),
+          subtitle: Text(sub, style: const TextStyle(fontSize: 12)),
+          trailing: const Icon(Icons.chevron_left),
+        ),
+      );
+
+  Widget _manual(PaymentInfo info, bool busy) {
+    final isInsta = _method == 'instapay';
+    final target = isInsta ? info.instapayAddress : info.walletNumber;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          'ظ،) ط­ظˆظ‘ظ„ ${Money.egp(widget.amount)} ط¨ط§ظ„ط¸ط¨ط· ${isInsta ? 'ط¹ظ„ظ‰ ط¹ظ†ظˆط§ظ† ط¥ظ†ط³طھط§ ط¨ط§ظٹ' : 'ط¹ظ„ظ‰ ط±ظ‚ظ… ط§ظ„ظ…ط­ظپط¸ط©'}:',
+          style: const TextStyle(height: 1.5),
+        ),
+        const SizedBox(height: 8),
+        _CopyRow(value: target, onCopy: () => _copy(target)),
+        if (!isInsta && info.walletName.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: Text(
+              'ط§ظ„ط§ط³ظ…: ${info.walletName}',
+              style: const TextStyle(color: AppColors.muted, fontSize: 12),
+            ),
+          ),
+        const SizedBox(height: 14),
+        const Text('ظ¢) ط§ظƒطھط¨ ط±ظ‚ظ… ط§ظ„ط¹ظ…ظ„ظٹط© ط¨ط¹ط¯ ط§ظ„طھط­ظˆظٹظ„:'),
+        const SizedBox(height: 8),
+        TextField(
+          controller: _ref,
+          textDirection: TextDirection.ltr,
+          decoration: const InputDecoration(labelText: 'ط±ظ‚ظ… ط§ظ„ط¹ظ…ظ„ظٹط© / ط§ظ„ظ…ط±ط¬ط¹'),
+        ),
+        const SizedBox(height: 10),
+        const Text('ظ£) ط§ط±ظپط¹ طµظˆط±ط© ط¥ظٹطµط§ظ„ ط§ظ„طھط­ظˆظٹظ„:'),
+        const SizedBox(height: 8),
+        OutlinedButton.icon(
+          onPressed: busy ? null : _pickReceipt,
+          icon: Icon(_receipt == null
+              ? Icons.add_photo_alternate_outlined
+              : Icons.check_circle_outline),
+          label: Text(_receipt == null ? 'ط§ط®طھظٹط§ط± طµظˆط±ط© ط§ظ„ط¥ظٹطµط§ظ„' : 'طھظ… ط§ط®طھظٹط§ط± ط§ظ„طµظˆط±ط©'),
+        ),
+        const SizedBox(height: 16),
+        BusyButton(
+          label: 'ط¥ط±ط³ط§ظ„ ط±ظ‚ظ… ط§ظ„طھط­ظˆظٹظ„ ظ„ظ„ظ…ط±ط§ط¬ط¹ط©',
+          busy: busy,
+          onPressed: _submitManual,
+        ),
+      ],
+    );
+  }
+}
+
+class _CopyRow extends StatelessWidget {
+  final String value;
+  final VoidCallback onCopy;
+  const _CopyRow({required this.value, required this.onCopy});
+
+  @override
+  Widget build(BuildContext context) => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+        decoration: BoxDecoration(
+          color: AppColors.card,
+          borderRadius: BorderRadius.circular(14),
+        ),
+        child: Row(
+          children: [
+            Expanded(
+              child: Directionality(
+                textDirection: TextDirection.ltr,
+                child: SelectableText(
+                  value,
+                  style: const TextStyle(
+                      fontSize: 20, fontWeight: FontWeight.w800),
+                ),
+              ),
+            ),
+            IconButton(
+              tooltip: 'ظ†ط³ط®',
+              icon: const Icon(Icons.copy),
+              onPressed: onCopy,
+            ),
+          ],
+        ),
+      );
+}
+
+=== FILE: lib\ui\deals\phone_dialog.dart ===
+import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+
+import '../../core/utils/validators.dart';
+import '../../providers/auth_provider.dart';
+
+/// Makes sure the user has a saved phone number before a deal starts.
+/// The number is private: the other side only sees it after the deal unlocks.
+/// Returns true if a phone is available afterwards.
+Future<bool> ensurePhone(BuildContext context) async {
+  final auth = context.read<AuthProvider>();
+  if (await auth.myPhone() != null) return true;
+  if (!context.mounted) return false;
+
+  final ctrl = TextEditingController();
+  final form = GlobalKey<FormState>();
+  final saved = await showDialog<bool>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      title: const Text('ط±ظ‚ظ… ظ…ظˆط¨ط§ظٹظ„ظƒ'),
+      content: Form(
+        key: form,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Text(
+              'ظ‡ظٹط¸ظ‡ط± ظ„ظ„ط·ط±ظپ ط§ظ„طھط§ظ†ظٹ ط¨ط³ ط¨ط¹ط¯ ظ…ط§ ط§ظ„ط§طھظپط§ظ‚ ظٹطھط£ظƒط¯ ظˆظٹطھط¯ظپط¹.',
+              style: TextStyle(fontSize: 13),
+            ),
+            const SizedBox(height: 12),
+            TextFormField(
+              controller: ctrl,
+              keyboardType: TextInputType.phone,
+              textDirection: TextDirection.ltr,
+              decoration: const InputDecoration(labelText: '01XXXXXXXXX'),
+              validator: Validators.egPhone,
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('ط¥ظ„ط؛ط§ط،')),
+        TextButton(
+          onPressed: () async {
+            if (!form.currentState!.validate()) return;
+            try {
+              await auth.savePhone(ctrl.text);
+              if (ctx.mounted) Navigator.pop(ctx, true);
+            } catch (_) {
+              if (ctx.mounted) Navigator.pop(ctx, false);
+            }
+          },
+          child: const Text('ط­ظپط¸'),
+        ),
+      ],
+    ),
+  );
+  return saved == true;
+}
+
+=== FILE: lib\ui\home\add_listing_screen.dart ===
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
+import 'package:provider/provider.dart';
+
+import '../../core/config/app_config.dart';
+import '../../core/utils/contact_filter.dart';
+import '../../core/utils/validators.dart';
+import '../../core/widgets/app_widgets.dart';
+import '../../models/listing.dart';
+import '../../providers/listings_provider.dart';
+
+class AddListingScreen extends StatefulWidget {
+  const AddListingScreen({super.key});
+
+  @override
+  State<AddListingScreen> createState() => _AddListingScreenState();
+}
+
+class _AddListingScreenState extends State<AddListingScreen> {
+  final _form = GlobalKey<FormState>();
+  final _title = TextEditingController();
+  final _desc = TextEditingController();
+  final _price = TextEditingController();
+  String _type = 'craftsman';
+  String _cat = craftCategories.first;
+  String _unit = listingUnits.first;
+  File? _image;
+
+  @override
+  void dispose() {
+    _title.dispose();
+    _desc.dispose();
+    _price.dispose();
+    super.dispose();
+  }
+
+  Future<void> _pick() async {
+    final x = await ImagePicker().pickImage(
+      source: ImageSource.gallery,
+      maxWidth: 640,
+      imageQuality: 55,
+    );
+    if (x != null) setState(() => _image = File(x.path));
+  }
+
+  Future<void> _save() async {
+    final price = Validators.parsePrice(_price.text);
+    if (!_form.currentState!.validate() ||
+        price == null ||
+        price > AppConfig.maxPrice ||
+        _image == null) {
+      showMsg(context, 'ط£ظƒظ…ظ„ ط§ظ„ط¨ظٹط§ظ†ط§طھ ظˆط£ط¶ظپ طµظˆط±ط©');
+      return;
+    }
+    try {
+      await context.read<ListingsProvider>().add(
+            title: _title.text.trim(),
+            category: _cat,
+            type: _type,
+            description: _desc.text.trim(),
+            price: price,
+            unit: _unit,
+            image: _image!,
+          );
+      if (mounted) Navigator.pop(context);
+    } catch (_) {
+      if (!mounted) return;
+      showMsg(context,
+          'طھط¹ط°ط± ظ†ط´ط± ط§ظ„ط¥ط¹ظ„ط§ظ†. طھط£ظƒط¯ ظ…ظ† ط§ظ„ط§طھطµط§ظ„ ظˆظ…ظ† طھط£ظƒظٹط¯ ط¨ط±ظٹط¯ظƒطŒ ظˆط¬ط±ظ‘ط¨ طµظˆط±ط© ط£ط¨ط³ط· ط£ظˆ ط£طµط؛ط±');
+    }
+  }
+
+  FormFieldValidator<String> _publicText({bool required = false}) => (v) {
+        if (required) {
+          final r = Validators.required(v);
+          if (r != null) return r;
+        }
+        if (ContactFilter.containsContact(v ?? '')) {
+          return 'ظ…ظ…ظ†ظˆط¹ ظƒطھط§ط¨ط© ط£ط±ظ‚ط§ظ… ط£ظˆ ط±ظˆط§ط¨ط·. ط±ظ‚ظ…ظƒ ظ‡ظٹط¸ظ‡ط± ط¨ط¹ط¯ ط§ظ„ط§طھظپط§ظ‚';
+        }
+        return null;
+      };
+
+  @override
+  Widget build(BuildContext context) {
+    final saving = context.watch<ListingsProvider>().saving;
+    return Scaffold(
+      appBar: AppBar(
+          title: const Text('ط¥ط¶ط§ظپط© ط¬ط¯ظٹط¯ط©'),
+          backgroundColor: Colors.transparent),
+      body: Form(
+        key: _form,
+        child: ListView(
+          padding: const EdgeInsets.all(20),
+          children: [
+            GestureDetector(
+              onTap: _pick,
+              child: Container(
+                height: 170,
+                decoration: BoxDecoration(
+                  color: Colors.white10,
+                  borderRadius: BorderRadius.circular(24),
+                ),
+                clipBehavior: Clip.antiAlias,
+                child: _image == null
+                    ? const Center(
+                        child: Icon(Icons.add_a_photo_outlined, size: 40))
+                    : Image.file(_image!, fit: BoxFit.cover),
+              ),
+            ),
+            const SizedBox(height: 16),
+            SegmentedButton<String>(
+              segments: const [
+                ButtonSegment(value: 'craftsman', label: Text('ط£ظ†ط§ طµظ†ط§ظٹط¹ظٹ')),
+                ButtonSegment(value: 'equipment', label: Text('ظ…ط¹ط¯ط© ظ„ظ„ط¥ظٹط¬ط§ط±')),
+              ],
+              selected: {_type},
+              onSelectionChanged: (s) => setState(() => _type = s.first),
+            ),
+            const SizedBox(height: 14),
+            DropdownButtonFormField<String>(
+              initialValue: _cat,
+              decoration: const InputDecoration(labelText: 'ط§ظ„طھط®طµطµ / ط§ظ„ظ†ظˆط¹'),
+              items: [
+                for (final c in craftCategories)
+                  DropdownMenuItem(value: c, child: Text(c)),
+              ],
+              onChanged: (v) {
+                if (v != null) setState(() => _cat = v);
+              },
+            ),
+            const SizedBox(height: 14),
+            TextFormField(
+              controller: _title,
+              maxLength: AppConfig.maxTitleLength,
+              decoration: const InputDecoration(labelText: 'ط§ظ„ط¹ظ†ظˆط§ظ†'),
+              validator: _publicText(required: true),
+            ),
+            const SizedBox(height: 6),
+            TextFormField(
+              controller: _desc,
+              maxLines: 3,
+              maxLength: AppConfig.maxDescriptionLength,
+              decoration: const InputDecoration(labelText: 'ط§ظ„ظˆطµظپ'),
+              validator: _publicText(),
+            ),
+            const SizedBox(height: 6),
+            Row(
+              children: [
+                Expanded(
+                  child: TextFormField(
+                    controller: _price,
+                    keyboardType: TextInputType.number,
+                    decoration:
+                        const InputDecoration(labelText: 'ط§ظ„ط³ط¹ط± (ط¬ظ†ظٹظ‡)'),
+                    validator: (v) => Validators.parsePrice(v) == null
+                        ? 'ط±ظ‚ظ… ط£ظƒط¨ط± ظ…ظ† طµظپط±'
+                        : null,
+                  ),
+                ),
+                const SizedBox(width: 12),
+                DropdownButton<String>(
+                  value: _unit,
+                  items: [
+                    for (final u in listingUnits)
+                      DropdownMenuItem(value: u, child: Text(u)),
+                  ],
+                  onChanged: (v) {
+                    if (v != null) setState(() => _unit = v);
+                  },
+                ),
+              ],
+            ),
+            const SizedBox(height: 24),
+            BusyButton(label: 'ظ†ط´ط±', busy: saving, onPressed: _save),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+=== FILE: lib\ui\home\explore_tab.dart ===
+import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+
+import '../../core/theme/app_colors.dart';
+import '../../core/utils/money.dart';
+import '../../core/widgets/app_widgets.dart';
+import '../../models/listing.dart';
+import '../../providers/auth_provider.dart';
+import '../../providers/chat_provider.dart';
+import '../../providers/listings_provider.dart';
+import '../chat/chat_screen.dart';
+
+class ExploreTab extends StatefulWidget {
+  const ExploreTab({super.key});
+
+  @override
+  State<ExploreTab> createState() => _ExploreTabState();
+}
+
+class _ExploreTabState extends State<ExploreTab> {
+  String _type = 'craftsman';
+  String? _cat;
+
+  void _open(Listing l) {
+    final me = context.read<AuthProvider>().uid;
+    if (me.isEmpty) return;
+    if (me == l.ownerId) {
+      showMsg(context, 'ط¯ظ‡ ط¥ط¹ظ„ط§ظ†ظƒ ط¥ظ†طھ');
+      return;
+    }
+    final chatId = context.read<ChatProvider>().chatId(me, l.ownerId, l.id);
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => ChatScreen(
+          args: ChatArgs(
+            chatId: chatId,
+            listingId: l.id,
+            listingTitle: l.title,
+            peerId: l.ownerId,
+            peerName: l.ownerName,
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final auth = context.watch<AuthProvider>();
+    final name = auth.displayName.isEmpty ? 'ط¨ظƒ' : auth.displayName;
+    return CustomScrollView(
+      slivers: [
+        SliverToBoxAdapter(
+          child: Padding(
+            padding: const EdgeInsets.all(20),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text('ط£ظ‡ظ„ط§ظ‹ $name ًں‘‹',
+                              style: const TextStyle(
+                                  fontSize: 22, fontWeight: FontWeight.w800)),
+                          const Text('ظ…ط­طھط§ط¬ ط¥ظٹظ‡ ط§ظ„ظ†ظ‡ط§ط±ط¯ظ‡طں',
+                              style: TextStyle(color: AppColors.muted)),
+                        ],
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: 'طھط³ط¬ظٹظ„ ط§ظ„ط®ط±ظˆط¬',
+                      onPressed: auth.logout,
+                      icon: const Icon(Icons.logout),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 18),
+                Container(
+                  padding: const EdgeInsets.all(4),
+                  decoration: BoxDecoration(
+                    color: AppColors.surface,
+                    borderRadius: BorderRadius.circular(20),
+                  ),
+                  child: Row(children: [
+                    _seg('طµظ†ط§ظٹط¹ظٹط©', 'craftsman'),
+                    _seg('ظ…ط¹ط¯ط§طھ ظ„ظ„ط¥ظٹط¬ط§ط±', 'equipment'),
+                  ]),
+                ),
+                const SizedBox(height: 14),
+                SizedBox(
+                  height: 40,
+                  child: ListView(
+                    scrollDirection: Axis.horizontal,
+                    children: [
+                      _chip('ط§ظ„ظƒظ„', null),
+                      for (final c in craftCategories) _chip(c, c),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        StreamBuilder<List<Listing>>(
+          stream: context
+              .read<ListingsProvider>()
+              .stream(type: _type, category: _cat),
+          builder: (context, snap) {
+            if (snap.hasError) {
+              return const SliverFillRemaining(
+                hasScrollBody: false,
+                child: EmptyState(
+                    icon: Icons.cloud_off, text: 'طھط¹ط°ط± طھط­ظ…ظٹظ„ ط§ظ„ط¨ظٹط§ظ†ط§طھ'),
+              );
+            }
+            if (!snap.hasData) {
+              return const SliverFillRemaining(
+                hasScrollBody: false,
+                child: Center(child: CircularProgressIndicator()),
+              );
+            }
+            final items = snap.data!;
+            if (items.isEmpty) {
+              return const SliverFillRemaining(
+                hasScrollBody: false,
+                child: EmptyState(
+                  icon: Icons.inbox_outlined,
+                  text: 'ظ„ط§ ظٹظˆط¬ط¯ ط¹ظ†ط§طµط± ط¨ط¹ط¯طŒ ظƒظ† ط£ظˆظ„ ظ…ظ† ظٹط¶ظٹظپ!',
+                ),
+              );
+            }
+            return SliverPadding(
+              padding: const EdgeInsets.fromLTRB(20, 0, 20, 100),
+              sliver: SliverGrid.builder(
+                gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                  crossAxisCount: 2,
+                  mainAxisSpacing: 14,
+                  crossAxisSpacing: 14,
+                  childAspectRatio: .78,
+                ),
+                itemCount: items.length,
+                itemBuilder: (_, i) => _card(items[i]),
+              ),
+            );
+          },
+        ),
+      ],
+    );
+  }
+
+  Widget _seg(String t, String v) => Expanded(
+        child: GestureDetector(
+          onTap: () => setState(() => _type = v),
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 250),
+            padding: const EdgeInsets.symmetric(vertical: 12),
+            decoration: BoxDecoration(
+              gradient: _type == v ? AppColors.gradient : null,
+              borderRadius: BorderRadius.circular(16),
+            ),
+            child: Center(
+              child:
+                  Text(t, style: const TextStyle(fontWeight: FontWeight.w700)),
+            ),
+          ),
+        ),
+      );
+
+  Widget _chip(String t, String? v) => Padding(
+        padding: const EdgeInsetsDirectional.only(end: 8),
+        child: ChoiceChip(
+          label: Text(t),
+          selected: _cat == v,
+          selectedColor: AppColors.teal,
+          onSelected: (_) => setState(() => _cat = v),
+        ),
+      );
+
+  Widget _card(Listing l) => GestureDetector(
+        onTap: () => _open(l),
+        child: Container(
+          decoration: BoxDecoration(
+            color: AppColors.card,
+            borderRadius: BorderRadius.circular(24),
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: l.image == null
+                    ? const Center(child: Icon(Icons.image_not_supported))
+                    : Image.memory(
+                        l.image!,
+                        width: double.infinity,
+                        fit: BoxFit.cover,
+                        gaplessPlayback: true,
+                        errorBuilder: (_, __, ___) => const Center(
+                            child: Icon(Icons.image_not_supported)),
+                      ),
+              ),
+              Padding(
+                padding: const EdgeInsets.all(12),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(l.title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontWeight: FontWeight.w700)),
+                    const SizedBox(height: 4),
+                    Text('${Money.egp(l.price)} / ${l.unit}',
+                        style: const TextStyle(color: AppColors.orange)),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+}
+
+=== FILE: lib\ui\home\home_screen.dart ===
+import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+
+import '../../core/routes/app_routes.dart';
+import '../../core/theme/app_colors.dart';
+import '../../providers/auth_provider.dart';
+import '../admin/admin_payments_screen.dart';
+import '../deals/deals_tab.dart';
+import '../inbox/inbox_tab.dart';
+import 'explore_tab.dart';
+
+/// App shell: Explore / Messages / Deals.
+class HomeScreen extends StatefulWidget {
+  const HomeScreen({super.key});
+
+  @override
+  State<HomeScreen> createState() => _HomeScreenState();
+}
+
+class _HomeScreenState extends State<HomeScreen> {
+  int _index = 0;
+
+  @override
+  Widget build(BuildContext context) {
+    // If the session ends (logout / disabled account), go back to login.
+    final signedIn = context.select<AuthProvider, bool>((a) => a.signedIn);
+    if (!signedIn) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        Navigator.pushNamedAndRemoveUntil(
+            context, AppRoutes.login, (route) => false);
+      });
+      return const Scaffold(body: SizedBox.shrink());
+    }
+
+    final isAdmin = context.select<AuthProvider, bool>((a) => a.isAdmin);
+    // The review tab exists only for the admin account.
+    final tabCount = isAdmin ? 4 : 3;
+    final index = _index >= tabCount ? 0 : _index;
+
+    return Scaffold(
+      floatingActionButton: index == 0
+          ? FloatingActionButton.extended(
+              backgroundColor: AppColors.orange,
+              foregroundColor: Colors.black,
+              onPressed: () =>
+                  Navigator.pushNamed(context, AppRoutes.addListing),
+              icon: const Icon(Icons.add),
+              label: const Text('ط£ط¶ظپ ط®ط¯ظ…ط©/ظ…ط¹ط¯ط©'),
+            )
+          : null,
+      body: SafeArea(
+        child: IndexedStack(
+          index: index,
+          children: [
+            const ExploreTab(),
+            const InboxTab(),
+            const DealsTab(),
+            if (isAdmin) const AdminPaymentsBody(),
+          ],
+        ),
+      ),
+      bottomNavigationBar: NavigationBar(
+        backgroundColor: AppColors.surface,
+        selectedIndex: index,
+        onDestinationSelected: (i) => setState(() => _index = i),
+        destinations: [
+          const NavigationDestination(
+              icon: Icon(Icons.explore_outlined), label: 'ط§ظ„ط±ط¦ظٹط³ظٹط©'),
+          const NavigationDestination(
+              icon: Icon(Icons.chat_bubble_outline), label: 'ط§ظ„ط±ط³ط§ط¦ظ„'),
+          const NavigationDestination(
+              icon: Icon(Icons.handshake_outlined), label: 'ط§طھظپط§ظ‚ط§طھظٹ'),
+          if (isAdmin)
+            const NavigationDestination(
+                icon: Icon(Icons.fact_check_outlined), label: 'ط§ظ„ظ…ط±ط§ط¬ط¹ط©'),
+        ],
+      ),
+    );
+  }
+}
+
+=== FILE: lib\ui\inbox\inbox_tab.dart ===
+import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+
+import '../../core/theme/app_colors.dart';
+import '../../core/widgets/app_widgets.dart';
+import '../../models/chat_summary.dart';
+import '../../providers/auth_provider.dart';
+import '../../providers/chat_provider.dart';
+import '../chat/chat_screen.dart';
+
+/// "ط§ظ„ط±ط³ط§ط¦ظ„": every conversation I'm part of, as renter OR as owner.
+class InboxTab extends StatelessWidget {
+  const InboxTab({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final me = context.watch<AuthProvider>().uid;
+    return StreamBuilder<List<ChatSummary>>(
+      stream: context.read<ChatProvider>().inbox(),
+      builder: (context, snap) {
+        if (snap.hasError) {
+          return const EmptyState(
+              icon: Icons.cloud_off, text: 'طھط¹ط°ط± طھط­ظ…ظٹظ„ ط§ظ„ط±ط³ط§ط¦ظ„');
+        }
+        if (!snap.hasData) {
+          return const Center(child: CircularProgressIndicator());
+        }
+        final chats = snap.data!;
+        if (chats.isEmpty) {
+          return const EmptyState(
+            icon: Icons.chat_bubble_outline,
+            text: 'ظ…ظپظٹط´ ط±ط³ط§ط¦ظ„ ظ„ط³ظ‡.\nط§ظپطھط­ ط¥ط¹ظ„ط§ظ† ظˆط§ط¨ط¯ط£ ط§ظ„ظ…ط­ط§ط¯ط«ط©.',
+          );
+        }
+        return ListView.separated(
+          padding: const EdgeInsets.all(16),
+          itemCount: chats.length,
+          separatorBuilder: (_, __) => const SizedBox(height: 10),
+          itemBuilder: (_, i) {
+            final c = chats[i];
+            return Material(
+              color: AppColors.surface,
+              borderRadius: BorderRadius.circular(20),
+              child: ListTile(
+                shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(20)),
+                leading: const CircleAvatar(
+                  backgroundColor: AppColors.card,
+                  child: Icon(Icons.person_outline),
+                ),
+                title: Text(c.otherName(me),
+                    maxLines: 1, overflow: TextOverflow.ellipsis),
+                subtitle: Text(
+                  '${c.listingTitle}\n${c.last}',
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(color: AppColors.muted),
+                ),
+                isThreeLine: true,
+                onTap: () => Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => ChatScreen(
+                      args: ChatArgs(
+                        chatId: c.id,
+                        listingId: c.listingId,
+                        listingTitle: c.listingTitle,
+                        peerId: c.otherId(me),
+                        peerName: c.otherName(me),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+}
+
+=== FILE: lib\ui\onboarding\onboarding_screen.dart ===
+import 'package:flutter/material.dart';
+import 'package:flutter_animate/flutter_animate.dart';
+import 'package:provider/provider.dart';
+
+import '../../core/routes/app_routes.dart';
+import '../../core/storage/onboarding_store.dart';
+import '../../core/theme/app_colors.dart';
+import '../../core/utils/money.dart';
+import '../../providers/auth_provider.dart';
+
+class _Page {
+  final IconData icon;
+  final Color accent;
+  final String title;
+  final String body;
+  const _Page(this.icon, this.accent, this.title, this.body);
+}
+
+class OnboardingScreen extends StatefulWidget {
+  final VoidCallback? onFinish;
+
+  const OnboardingScreen({super.key, this.onFinish});
+
+  @override
+  State<OnboardingScreen> createState() => _OnboardingScreenState();
+}
+
+class _OnboardingScreenState extends State<OnboardingScreen> {
+  final _controller = PageController();
+  int _index = 0;
+
+  late final List<_Page> _pages = [
+    const _Page(
+      Icons.handyman_rounded,
+      AppColors.teal,
+      'ظƒظ„ ط§ظ„ظ„ظٹ ظ…ط­طھط§ط¬ظ‡ ظپظٹ ظ…ظƒط§ظ† ظˆط§ط­ط¯',
+      'ط£ط¬ظ‘ط± ظ…ط¹ط¯ط§طھ ظƒظ‡ط±ط¨ط§ ظˆظ†ط¬ط§ط±ط© ظˆط؛ظٹط±ظ‡ط§طŒ ط£ظˆ ط§ط·ظ„ط¨ طµظ†ط§ظٹط¹ظٹ (ط³ط¨ط§ظƒطŒ ظƒظ‡ط±ط¨ط§ط¦ظٹطŒ ظ†ط¬ط§ط±طŒ '
+          'ظپظ†ظٹ طھظƒظٹظٹظپ...) ط¨ط³ظ‡ظˆظ„ط© ظ…ظ† ظ…ظˆط¨ط§ظٹظ„ظƒ.',
+    ),
+    _Page(
+      Icons.verified_user_rounded,
+      AppColors.orange,
+      'ط§طھظپظ‚ ط¨ظ†ظپط³ظƒ ظˆط¨ط£ظ…ط§ظ†',
+      'ط§طھظƒظ„ظ…ظˆط§ ظˆط§طھظپظ‚ظˆط§ ط¹ظ„ظ‰ ط§ظ„ط³ط¹ط± ظپظٹ ط§ظ„ط´ط§طھ. ط¹ظ…ظˆظ„ط© ${Money.ratePercent()} ط¨ط³ '
+          'ط¹ظ„ظ‰ ظƒظ„ ط·ط±ظپطŒ ظˆط¨ط¹ط¯ ط§ظ„ط¯ظپط¹ ط¨ظٹط¸ظ‡ط±ظ„ظƒظ… ط±ظ‚ظ… ط¨ط¹ط¶. '
+          'ط§ظ„ط¯ظپط¹ ط¹ط¨ط± ط¥ظ†ط³طھط§ ط¨ط§ظٹ ط£ظˆ ط§ظ„ظ…ط­ظپط¸ط© ط§ظ„ط¥ظ„ظƒطھط±ظˆظ†ظٹط©.',
+    ),
+  ];
+
+  bool get _last => _index == _pages.length - 1;
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  Future<void> _finish() async {
+    final cb = widget.onFinish;
+    if (cb != null) {
+      cb();
+      return;
+    }
+    final auth = context.read<AuthProvider>();
+    await OnboardingStore.markDone();
+    if (!mounted) return;
+    Navigator.pushReplacementNamed(context, AppRoutes.landingFor(auth));
+  }
+
+  void _next() {
+    if (_last) {
+      _finish();
+    } else {
+      _controller.nextPage(
+        duration: const Duration(milliseconds: 350),
+        curve: Curves.easeOut,
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        body: SafeArea(
+          child: Column(
+            children: [
+              Align(
+                alignment: AlignmentDirectional.centerEnd,
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(8, 8, 8, 0),
+                  child: TextButton(
+                    key: const Key('onb_skip'),
+                    onPressed: _finish,
+                    child: Text(
+                      'طھط®ط·ظٹ',
+                      style: TextStyle(
+                        color: _last ? Colors.transparent : AppColors.muted,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              Expanded(
+                child: PageView.builder(
+                  controller: _controller,
+                  itemCount: _pages.length,
+                  onPageChanged: (i) => setState(() => _index = i),
+                  itemBuilder: (_, i) => _PageView(page: _pages[i]),
+                ),
+              ),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  for (var i = 0; i < _pages.length; i++)
+                    AnimatedContainer(
+                      duration: const Duration(milliseconds: 250),
+                      margin: const EdgeInsets.symmetric(horizontal: 4),
+                      width: i == _index ? 26 : 8,
+                      height: 8,
+                      decoration: BoxDecoration(
+                        color: i == _index ? AppColors.teal : AppColors.border,
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                    ),
+                ],
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(24, 24, 24, 28),
+                child: ElevatedButton(
+                  key: const Key('onb_next'),
+                  onPressed: _next,
+                  child: Text(
+                    _last ? 'ط§ط¨ط¯ط£ ط§ظ„ط¢ظ†' : 'ط§ظ„طھط§ظ„ظٹ',
+                    style: const TextStyle(fontSize: 16),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+}
+
+class _PageView extends StatelessWidget {
+  final _Page page;
+  const _PageView({required this.page});
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 32),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Container(
+              width: 150,
+              height: 150,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: page.accent.withAlpha(38),
+                border: Border.all(color: page.accent.withAlpha(110), width: 2),
+              ),
+              child: Icon(page.icon, size: 74, color: page.accent),
+            )
+                .animate()
+                .fadeIn(duration: 450.ms)
+                .scale(begin: const Offset(.8, .8), duration: 450.ms),
+            const SizedBox(height: 36),
+            Text(
+              page.title,
+              textAlign: TextAlign.center,
+              style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w800),
+            ).animate().fadeIn(delay: 150.ms).slideY(begin: .15),
+            const SizedBox(height: 14),
+            Text(
+              page.body,
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                fontSize: 16,
+                height: 1.7,
+                color: AppColors.muted,
+              ),
+            ).animate().fadeIn(delay: 300.ms).slideY(begin: .15),
+          ],
+        ),
+      );
+}
+
+=== FILE: lib\ui\splash\splash_screen.dart ===
+import 'package:flutter/material.dart';
+import 'package:flutter_native_splash/flutter_native_splash.dart';
+import 'package:provider/provider.dart';
+
+import '../../core/config/assets_app.dart';
+import '../../core/routes/app_routes.dart';
+import '../../core/storage/onboarding_store.dart';
+import '../../core/theme/app_colors.dart';
+import '../../providers/auth_provider.dart';
+
+class SplashScreen extends StatefulWidget {
+  const SplashScreen({super.key});
+
+  @override
+  State<SplashScreen> createState() => _SplashScreenState();
+}
+
+class _SplashScreenState extends State<SplashScreen>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller;
+  late final Animation<double> _fade;
+  late final Animation<Offset> _slide;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 700),
+    );
+    _fade = CurvedAnimation(parent: _controller, curve: Curves.easeIn);
+    _slide = Tween<Offset>(begin: const Offset(0, .25), end: Offset.zero)
+        .animate(CurvedAnimation(parent: _controller, curve: Curves.easeOut));
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      FlutterNativeSplash.remove();
+      _run();
+    });
+  }
+
+  Future<void> _run() async {
+    await Future<void>.delayed(const Duration(milliseconds: 250));
+    if (!mounted) return;
+    await _controller.forward();
+    await Future<void>.delayed(const Duration(milliseconds: 1200));
+    if (!mounted) return;
+    final auth = context.read<AuthProvider>();
+    // Refresh so a user who just verified their email goes straight in.
+    if (auth.signedIn && !auth.emailVerified) {
+      await auth.refreshVerification();
+    }
+    // First launch (and not signed in yet): show the two intro pages once.
+    final seenIntro = await OnboardingStore.isDone();
+    if (!mounted) return;
+    final next = (!auth.signedIn && !seenIntro)
+        ? AppRoutes.onboarding
+        : AppRoutes.landingFor(auth);
+    Navigator.pushReplacementNamed(context, next);
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        backgroundColor: AppColors.bg,
+        body: Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              SizedBox(
+                width: 150,
+                height: 150,
+                child: Image.asset(
+                  AssetsApp.logo,
+                  fit: BoxFit.contain,
+                  errorBuilder: (_, __, ___) =>
+                      const Icon(Icons.handyman, size: 64),
+                ),
+              ),
+              const SizedBox(height: 24),
+              FadeTransition(
+                opacity: _fade,
+                child: SlideTransition(
+                  position: _slide,
+                  child: const Text(
+                    'khadamat',
+                    textDirection: TextDirection.ltr,
+                    style: TextStyle(
+                      fontSize: 38,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: 1.2,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+}
+

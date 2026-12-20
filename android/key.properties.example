@@ -1,0 +1,4 @@
+storePassword=CHANGE_ME
+keyPassword=CHANGE_ME
+keyAlias=khadamat_release
+storeFile=keystore/khadamat-release.jks

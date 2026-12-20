@@ -1,0 +1,847 @@
+﻿=== FILE: pubspec.yaml ===
+
+name: khadamat
+description: Khadamat - equipment rental and craftsmen hiring.
+publish_to: none
+version: 1.3.0+4
+
+environment:
+  sdk: ">=3.3.0 <4.0.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+  flutter_localizations:
+    sdk: flutter
+
+  provider: ^6.1.2
+  firebase_core: ^3.6.0
+  firebase_auth: ^5.3.1
+  cloud_firestore: ^5.4.4
+  firebase_app_check: ^0.3.1+3
+  image_picker: ^1.1.2
+  url_launcher: ^6.3.0
+  shared_preferences: ^2.3.2
+  flutter_animate: ^4.5.0
+  google_fonts: ^6.2.1
+  flutter_native_splash: ^2.4.1
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+
+  flutter_lints: ^4.0.0
+
+flutter:
+  uses-material-design: true
+
+  assets:
+    - assets/images/
+
+flutter_native_splash:
+  color: "#0A1A33"
+  image: assets/images/logo.png
+  android_12:
+    color: "#0A1A33"
+    image: assets/images/logo.png
+
+=== FILE: lib/main.dart ===
+import 'package:firebase_app_check/firebase_app_check.dart';
+import 'package:firebase_core/firebase_core.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_native_splash/flutter_native_splash.dart';
+import 'package:provider/provider.dart';
+
+import 'app.dart';
+import 'providers/auth_provider.dart';
+import 'providers/chat_provider.dart';
+import 'providers/deals_provider.dart';
+import 'providers/listings_provider.dart';
+import 'providers/payments_provider.dart';
+
+Future<void> main() async {
+  final binding = WidgetsFlutterBinding.ensureInitialized();
+
+  FlutterNativeSplash.preserve(widgetsBinding: binding);
+
+  SystemChrome.setSystemUIOverlayStyle(
+    const SystemUiOverlayStyle(
+      statusBarColor: Colors.transparent,
+      statusBarIconBrightness: Brightness.light,
+    ),
+  );
+
+  try {
+    await Firebase.initializeApp();
+  } catch (e) {
+    debugPrint('Firebase init failed: $e');
+    FlutterNativeSplash.remove();
+    runApp(const FirebaseErrorApp());
+    return;
+  }
+
+  try {
+    await FirebaseAppCheck.instance.activate(
+      androidProvider:
+          kReleaseMode ? AndroidProvider.playIntegrity : AndroidProvider.debug,
+    );
+  } catch (e) {
+    debugPrint('App Check activation failed: $e');
+  }
+
+  runApp(
+    MultiProvider(
+      providers: [
+        ChangeNotifierProvider<AuthProvider>(
+          create: (_) => AuthProvider(),
+        ),
+        ChangeNotifierProvider<ListingsProvider>(
+          create: (_) => ListingsProvider(),
+        ),
+        ChangeNotifierProvider<ChatProvider>(
+          create: (_) => ChatProvider(),
+        ),
+        ChangeNotifierProvider<DealsProvider>(
+          create: (_) => DealsProvider(),
+        ),
+        ChangeNotifierProvider<PaymentsProvider>(
+          create: (_) => PaymentsProvider(),
+        ),
+      ],
+      child: const KhadamatApp(),
+    ),
+  );
+}
+
+=== FILE: lib/app.dart ===
+import 'package:flutter/material.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
+
+import 'core/config/app_config.dart';
+import 'core/routes/app_routes.dart';
+import 'core/theme/app_theme.dart';
+
+class KhadamatApp extends StatelessWidget {
+  const KhadamatApp({super.key});
+
+  @override
+  Widget build(BuildContext context) => MaterialApp(
+        title: AppConfig.appName,
+        debugShowCheckedModeBanner: false,
+        theme: AppTheme.dark,
+        locale: const Locale('ar'),
+        supportedLocales: const [Locale('ar'), Locale('en')],
+        localizationsDelegates: const [
+          GlobalMaterialLocalizations.delegate,
+          GlobalWidgetsLocalizations.delegate,
+          GlobalCupertinoLocalizations.delegate,
+        ],
+        initialRoute: AppRoutes.splash,
+        routes: AppRoutes.routes,
+      );
+}
+
+/// Shown instead of a half-working app when Firebase is not configured.
+class FirebaseErrorApp extends StatelessWidget {
+  const FirebaseErrorApp({super.key});
+
+  @override
+  Widget build(BuildContext context) => MaterialApp(
+        debugShowCheckedModeBanner: false,
+        theme: AppTheme.dark,
+        locale: const Locale('ar'),
+        home: const Scaffold(
+          body: Center(
+            child: Padding(
+              padding: EdgeInsets.all(32),
+              child: Text(
+                'طھط¹ط°ط± ط§ظ„ط§طھطµط§ظ„ ط¨ط§ظ„ط®ط§ط¯ظ….\nطھط£ظƒط¯ ظ…ظ† ط§ظ„ط¥ظ†طھط±ظ†طھ ظˆط£ط¹ط¯ ظپطھط­ ط§ظ„طھط·ط¨ظٹظ‚.',
+                textAlign: TextAlign.center,
+              ),
+            ),
+          ),
+        ),
+      );
+}
+
+=== FILE: lib\core\config\app_config.dart ===
+/// Central place for app-wide constants.
+///
+/// The commission rate shown in the UI is for DISPLAY ONLY. The real fee is
+/// always computed on the server (functions/src/config.ts), so changing the
+/// number here can never change what a user is actually charged.
+/// Keep both numbers equal.
+class AppConfig {
+  AppConfig._();
+
+  static const appName = 'ط®ط¯ظ…ط§طھ';
+
+  /// 3% from each side (buyer/renter and owner/craftsman).
+  static const commissionRate = 0.03;
+
+  /// Support contact.
+  static const supportPhone = '01027024275';
+
+  /// Limits mirrored in firestore.rules.
+  static const maxMessageLength = 1000;
+  static const maxTitleLength = 80;
+  static const maxDescriptionLength = 1000;
+  static const maxPrice = 1000000.0;
+}
+
+=== FILE: lib\core\config\assets_app.dart ===
+class AssetsApp {
+  AssetsApp._();
+
+  static const logo = 'assets/images/logo.png';
+  static const splashFull = 'assets/images/splash_full.png';
+}
+
+=== FILE: lib\core\routes\app_routes.dart ===
+import 'package:flutter/material.dart';
+
+import '../../providers/auth_provider.dart';
+import '../../ui/auth/login_screen.dart';
+import '../../ui/auth/register_screen.dart';
+import '../../ui/auth/verify_email_screen.dart';
+import '../../ui/home/add_listing_screen.dart';
+import '../../ui/home/home_screen.dart';
+import '../../ui/onboarding/onboarding_screen.dart';
+import '../../ui/splash/splash_screen.dart';
+
+class AppRoutes {
+  AppRoutes._();
+
+  static const splash = '/';
+  static const onboarding = '/onboarding';
+  static const login = '/login';
+  static const register = '/register';
+  static const verify = '/verify';
+  static const home = '/home';
+  static const addListing = '/add';
+
+  static Map<String, WidgetBuilder> get routes => {
+        splash: (_) => const SplashScreen(),
+        onboarding: (_) => const OnboardingScreen(),
+        login: (_) => const LoginScreen(),
+        register: (_) => const RegisterScreen(),
+        verify: (_) => const VerifyEmailScreen(),
+        home: (_) => const HomeScreen(),
+        addListing: (_) => const AddListingScreen(),
+      };
+
+  /// Where to go once we know who the user is.
+  static String landingFor(AuthProvider auth) {
+    if (!auth.signedIn) return login;
+    if (!auth.emailVerified) return verify;
+    return home;
+  }
+}
+
+=== FILE: lib\core\storage\onboarding_store.dart ===
+import 'package:shared_preferences/shared_preferences.dart';
+
+/// Remembers (on this phone only) that the intro pages were already seen.
+class OnboardingStore {
+  OnboardingStore._();
+
+  static const _key = 'onboarding_done_v1';
+
+  static Future<bool> isDone() async {
+    try {
+      final p = await SharedPreferences.getInstance();
+      return p.getBool(_key) ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<void> markDone() async {
+    try {
+      final p = await SharedPreferences.getInstance();
+      await p.setBool(_key, true);
+    } catch (_) {}
+  }
+}
+
+=== FILE: lib\core\theme\app_colors.dart ===
+import 'package:flutter/material.dart';
+
+class AppColors {
+  AppColors._();
+
+  static const bg = Color(0xFF0A1A33);
+  static const surface = Color(0xFF12284A);
+  static const card = Color(0xFF173560);
+  static const teal = Color(0xFF1FB5A8);
+  static const blue = Color(0xFF2F6FDE);
+  static const orange = Color(0xFFFF9F1C);
+  static const danger = Color(0xFFE5484D);
+  static const success = Color(0xFF2EB67D);
+  static const text = Color(0xFFF2F6FC);
+  static const muted = Color(0xFF9DB0CC);
+
+  // Pre-computed translucent colors (works on every Flutter version).
+  static const surfaceGlass = Color(0xEB12284A);
+  static const orangeSoft = Color(0x59FF9F1C);
+  static const tealSoft = Color(0x261FB5A8);
+  static const dangerSoft = Color(0x26E5484D);
+  static const border = Color(0x1AFFFFFF);
+
+  static const gradient = LinearGradient(
+    colors: [teal, blue],
+    begin: Alignment.topLeft,
+    end: Alignment.bottomRight,
+  );
+}
+
+=== FILE: lib\core\theme\app_theme.dart ===
+import 'package:flutter/material.dart';
+import 'package:google_fonts/google_fonts.dart';
+import 'app_colors.dart';
+
+class AppTheme {
+  static ThemeData get dark {
+    final base = ThemeData.dark(useMaterial3: true);
+    return base.copyWith(
+      scaffoldBackgroundColor: AppColors.bg,
+      colorScheme: const ColorScheme.dark(
+        primary: AppColors.teal,
+        secondary: AppColors.orange,
+        surface: AppColors.surface,
+      ),
+      textTheme: GoogleFonts.cairoTextTheme(base.textTheme)
+          .apply(bodyColor: AppColors.text, displayColor: AppColors.text),
+      inputDecorationTheme: InputDecorationTheme(
+        filled: true,
+        fillColor: AppColors.surface,
+        labelStyle: const TextStyle(color: AppColors.muted),
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(18),
+          borderSide: BorderSide.none,
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(18),
+          borderSide: const BorderSide(color: AppColors.teal, width: 1.4),
+        ),
+      ),
+      elevatedButtonTheme: ElevatedButtonThemeData(
+        style: ElevatedButton.styleFrom(
+          backgroundColor: AppColors.teal,
+          foregroundColor: Colors.white,
+          minimumSize: const Size.fromHeight(54),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+        ),
+      ),
+    );
+  }
+}
+
+=== FILE: lib\core\utils\contact_filter.dart ===
+import 'validators.dart';
+
+/// Blocks phone numbers / emails / links in chat BEFORE a deal is unlocked.
+/// This is a deterrent, not a guarantee: people can always try tricks.
+/// The same idea is enforced again on the server (firestore.rules).
+class ContactFilter {
+  ContactFilter._();
+
+  static final _digitRun = RegExp(r'\d{6,}');
+  static final _spacedDigits = RegExp(r'(?:\d[\s.\-_/]*){8,}');
+  static final _email = RegExp(r'[\w.+-]+\s*@\s*[\w-]+');
+  static final _link = RegExp(
+    r'(https?:|www\.|wa\.me|t\.me|facebook\.com|fb\.com|instagram\.com|tiktok\.com)',
+    caseSensitive: false,
+  );
+  static final _words = RegExp(r'(ظˆط§طھط³|ظˆطھط³ط§ط¨|whats\s*app|طھظ„ظٹط¬ط±ط§ظ…|telegram)',
+      caseSensitive: false);
+
+  static bool containsContact(String text) {
+    final t = Validators.normalizeDigits(text);
+    return _digitRun.hasMatch(t) ||
+        _spacedDigits.hasMatch(t) ||
+        _email.hasMatch(t) ||
+        _link.hasMatch(t) ||
+        _words.hasMatch(t);
+  }
+}
+
+=== FILE: lib\core\utils\money.dart ===
+import '../config/app_config.dart';
+
+class Money {
+  Money._();
+
+  /// 120.0 -> "120", 120.5 -> "120.50"
+  static String egp(num v) {
+    final isWhole = v == v.roundToDouble();
+    return '${isWhole ? v.toStringAsFixed(0) : v.toStringAsFixed(2)} ط¬';
+  }
+
+  /// Display-only estimate. The server decides the real fee.
+  /// Mirrors functions/src/config.ts: 3% with a minimum of 1 EGP.
+  static double estimateFee(num price) {
+    final fee = (price * AppConfig.commissionRate * 100).round() / 100;
+    return fee < 1 ? 1 : fee;
+  }
+
+  static String ratePercent() =>
+      '${(AppConfig.commissionRate * 100).toStringAsFixed(0)}%';
+}
+
+=== FILE: lib\core\utils\validators.dart ===
+/// Form validators shared by the whole app.
+class Validators {
+  Validators._();
+
+  static final _gmail = RegExp(r'^[a-z0-9._%+-]+@gmail\.com$');
+  static final _password = RegExp(r'^(?=.*[A-Za-z])(?=.*\d).{8,}$');
+  static final _egPhone = RegExp(r'^01[0125]\d{8}$');
+
+  static bool isGmail(String email) => _gmail.hasMatch(email.trim().toLowerCase());
+
+  static String? gmail(String? v) =>
+      isGmail(v ?? '') ? null : 'ط§ظƒطھط¨ ط¨ط±ظٹط¯ Gmail طµط­ظٹط­ (name@gmail.com)';
+
+  static String? password(String? v) =>
+      _password.hasMatch(v ?? '') ? null : 'ظ„ط§ط²ظ… ظ¨ ط£ط­ط±ظپ ط¹ظ„ظ‰ ط§ظ„ط£ظ‚ظ„ ظˆظپظٹظ‡ط§ ط­ط±ظˆظپ ظˆط£ط±ظ‚ط§ظ…';
+
+  static String? name(String? v) {
+    final t = (v ?? '').trim();
+    if (t.length < 3) return 'ط§ظƒطھط¨ ط§ط³ظ…ظƒ';
+    // The name is public (ads, chat): no phone numbers or links in it.
+    if (RegExp(r'\d{6,}').hasMatch(normalizeDigits(t)) || t.contains('@')) {
+      return 'ط§ظƒطھط¨ ط§ط³ظ…ظƒ ط¨ط¯ظˆظ† ط£ط±ظ‚ط§ظ… ط£ظˆ ط±ظˆط§ط¨ط·';
+    }
+    return null;
+  }
+
+  static String? required(String? v) =>
+      (v ?? '').trim().isEmpty ? 'ظ…ط·ظ„ظˆط¨' : null;
+
+  /// Converts Arabic-Indic digits to ASCII so "ظ ظ،ظ ..." is accepted.
+  static String normalizeDigits(String s) {
+    const ar = 'ظ ظ،ظ¢ظ£ظ¤ظ¥ظ¦ظ§ظ¨ظ©';
+    final b = StringBuffer();
+    for (final ch in s.split('')) {
+      final i = ar.indexOf(ch);
+      b.write(i >= 0 ? '$i' : ch);
+    }
+    return b.toString();
+  }
+
+  static String normalizePhone(String v) =>
+      normalizeDigits(v).replaceAll(RegExp(r'[\s\-]'), '');
+
+  static bool isEgPhone(String v) => _egPhone.hasMatch(normalizePhone(v));
+
+  static String? egPhone(String? v) =>
+      isEgPhone(v ?? '') ? null : 'ط§ظƒطھط¨ ط±ظ‚ظ… ظ…ظˆط¨ط§ظٹظ„ ظ…طµط±ظٹ طµط­ظٹط­ (01XXXXXXXXX)';
+
+  static double? parsePrice(String? v) {
+    final d = double.tryParse(normalizeDigits((v ?? '').trim()));
+    return (d == null || d <= 0) ? null : d;
+  }
+}
+
+=== FILE: lib\core\widgets\app_widgets.dart ===
+import 'package:flutter/material.dart';
+
+import '../theme/app_colors.dart';
+
+/// Small reusable pieces so screens stay short and consistent.
+
+void showMsg(BuildContext context, String text) {
+  ScaffoldMessenger.of(context)
+    ..hideCurrentSnackBar()
+    ..showSnackBar(SnackBar(content: Text(text)));
+}
+
+class LoadingDot extends StatelessWidget {
+  const LoadingDot({super.key});
+
+  @override
+  Widget build(BuildContext context) => const SizedBox(
+        width: 22,
+        height: 22,
+        child: CircularProgressIndicator(strokeWidth: 2),
+      );
+}
+
+/// Primary button that shows a spinner while [busy].
+class BusyButton extends StatelessWidget {
+  final String label;
+  final bool busy;
+  final VoidCallback? onPressed;
+
+  const BusyButton({
+    super.key,
+    required this.label,
+    required this.busy,
+    required this.onPressed,
+  });
+
+  @override
+  Widget build(BuildContext context) => ElevatedButton(
+        onPressed: busy ? null : onPressed,
+        child: busy
+            ? const LoadingDot()
+            : Text(label, style: const TextStyle(fontSize: 16)),
+      );
+}
+
+class EmptyState extends StatelessWidget {
+  final IconData icon;
+  final String text;
+
+  const EmptyState({super.key, required this.icon, required this.text});
+
+  @override
+  Widget build(BuildContext context) => Center(
+        child: Padding(
+          padding: const EdgeInsets.all(32),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, size: 48, color: AppColors.muted),
+              const SizedBox(height: 12),
+              Text(
+                text,
+                textAlign: TextAlign.center,
+                style: const TextStyle(color: AppColors.muted),
+              ),
+            ],
+          ),
+        ),
+      );
+}
+
+=== FILE: lib\models\chat_summary.dart ===
+import 'package:cloud_firestore/cloud_firestore.dart';
+
+/// One row of the inbox ("ط§ظ„ط±ط³ط§ط¦ظ„").
+class ChatSummary {
+  final String id;
+  final String listingId;
+  final String listingTitle;
+  final List<String> members;
+  final Map<String, String> names;
+  final String last;
+  final DateTime? updatedAt;
+
+  const ChatSummary({
+    required this.id,
+    required this.listingId,
+    required this.listingTitle,
+    required this.members,
+    required this.names,
+    required this.last,
+    this.updatedAt,
+  });
+
+  factory ChatSummary.fromDoc(DocumentSnapshot<Map<String, dynamic>> d) {
+    final m = d.data() ?? const <String, dynamic>{};
+    final rawNames = m['names'];
+    final ts = m['updatedAt'];
+    return ChatSummary(
+      id: d.id,
+      listingId: '${m['listingId'] ?? ''}',
+      listingTitle: '${m['listingTitle'] ?? ''}',
+      members: [for (final x in (m['members'] as List? ?? const [])) '$x'],
+      names: rawNames is Map
+          ? rawNames.map((k, v) => MapEntry('$k', '$v'))
+          : const {},
+      last: '${m['last'] ?? ''}',
+      updatedAt: ts is Timestamp ? ts.toDate() : null,
+    );
+  }
+
+  String otherId(String me) =>
+      members.firstWhere((m) => m != me, orElse: () => '');
+
+  String otherName(String me) {
+    final n = (names[otherId(me)] ?? '').trim();
+    return n.isEmpty ? 'ظ…ط³طھط®ط¯ظ…' : n;
+  }
+}
+
+=== FILE: lib\models\deal.dart ===
+import 'package:cloud_firestore/cloud_firestore.dart';
+
+/// Lifecycle of a deal:
+/// proposed -> accepted -> unlocked   (or declined)
+///
+/// Money fields are stored in piasters (priceCents / *FeeCents); the rules in
+/// firestore.rules re-compute the fee, so the app cannot lower it.
+enum DealStatus { proposed, accepted, unlocked, declined }
+
+DealStatus _statusFrom(Object? v) => switch ('$v') {
+      'accepted' => DealStatus.accepted,
+      'unlocked' => DealStatus.unlocked,
+      'declined' => DealStatus.declined,
+      _ => DealStatus.proposed,
+    };
+
+class Deal {
+  final String id;
+  final String chatId;
+  final String listingId;
+  final String listingTitle;
+  final String buyerId;
+  final String sellerId;
+  final String buyerName;
+  final String sellerName;
+  final String proposedBy;
+  final double price;
+  final double buyerFee;
+  final double sellerFee;
+  final bool buyerFeePaid;
+  final bool sellerFeePaid;
+  final bool buyerPending;
+  final bool sellerPending;
+  final DealStatus status;
+  final Map<String, String> contacts;
+  final DateTime? createdAt;
+
+  const Deal({
+    required this.id,
+    required this.chatId,
+    required this.listingId,
+    required this.listingTitle,
+    required this.buyerId,
+    required this.sellerId,
+    required this.buyerName,
+    required this.sellerName,
+    required this.proposedBy,
+    required this.price,
+    required this.buyerFee,
+    required this.sellerFee,
+    required this.buyerFeePaid,
+    required this.sellerFeePaid,
+    this.buyerPending = false,
+    this.sellerPending = false,
+    required this.status,
+    required this.contacts,
+    this.createdAt,
+  });
+
+  factory Deal.fromDoc(DocumentSnapshot<Map<String, dynamic>> d) {
+    final m = d.data() ?? const <String, dynamic>{};
+    double egp(Object? cents) => cents is num ? cents / 100 : 0.0;
+    final rawContacts = m['contacts'];
+    final ts = m['createdAt'];
+    return Deal(
+      id: d.id,
+      chatId: '${m['chatId'] ?? ''}',
+      listingId: '${m['listingId'] ?? ''}',
+      listingTitle: '${m['listingTitle'] ?? ''}',
+      buyerId: '${m['buyerId'] ?? ''}',
+      sellerId: '${m['sellerId'] ?? ''}',
+      buyerName: '${m['buyerName'] ?? ''}',
+      sellerName: '${m['sellerName'] ?? ''}',
+      proposedBy: '${m['proposedBy'] ?? ''}',
+      price: egp(m['priceCents']),
+      buyerFee: egp(m['buyerFeeCents']),
+      sellerFee: egp(m['sellerFeeCents']),
+      buyerFeePaid: m['buyerFeePaid'] == true,
+      sellerFeePaid: m['sellerFeePaid'] == true,
+      buyerPending: m['buyerPending'] == true,
+      sellerPending: m['sellerPending'] == true,
+      status: _statusFrom(m['status']),
+      contacts: rawContacts is Map
+          ? rawContacts.map((k, v) => MapEntry('$k', '$v'))
+          : const {},
+      createdAt: ts is Timestamp ? ts.toDate() : null,
+    );
+  }
+
+  bool isBuyer(String uid) => uid == buyerId;
+  String otherId(String uid) => uid == buyerId ? sellerId : buyerId;
+  String otherName(String uid) => uid == buyerId ? sellerName : buyerName;
+  double feeOf(String uid) => uid == buyerId ? buyerFee : sellerFee;
+  bool paidBy(String uid) => uid == buyerId ? buyerFeePaid : sellerFeePaid;
+
+  /// A transfer receipt was sent and is waiting for review.
+  bool pendingBy(String uid) => uid == buyerId ? buyerPending : sellerPending;
+  String? contactOf(String uid) => contacts[uid];
+}
+
+=== FILE: lib\models\listing.dart ===
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:cloud_firestore/cloud_firestore.dart';
+
+const craftCategories = [
+  'طھظƒظٹظٹظپ',
+  'ط³ط¨ط§ظƒط©',
+  'ظƒظ‡ط±ط¨ط§ط،',
+  'ظ†ط¬ط§ط±ط©',
+  'ط¨ظ„ط§ط· ظˆط³ظٹط±ط§ظ…ظٹظƒ',
+  'ط£ط¯ظˆط§طھ طµط­ظٹط©',
+  'ظ…ط¹ط¯ط§طھ',
+  'ط£ط®ط±ظ‰',
+];
+
+const listingTypes = ['craftsman', 'equipment'];
+const listingUnits = ['ظٹظˆظ…', 'ط³ط§ط¹ط©', 'ظ…ط´ظˆط§ط±'];
+
+class Listing {
+  final String id;
+  final String ownerId;
+  final String ownerName;
+  final String title;
+  final String category;
+  final String type;
+  /// Small compressed photo (Cloud Storage needs the paid plan).
+  final Uint8List? image;
+  final String description;
+  final String unit;
+  final double price;
+  final DateTime? createdAt;
+
+  const Listing({
+    required this.id,
+    required this.ownerId,
+    required this.ownerName,
+    required this.title,
+    required this.category,
+    required this.type,
+    this.image,
+    required this.description,
+    required this.price,
+    required this.unit,
+    this.createdAt,
+  });
+
+  factory Listing.fromDoc(DocumentSnapshot<Map<String, dynamic>> d) {
+    final m = d.data() ?? const <String, dynamic>{};
+    final rawPrice = m['price'];
+    final ts = m['createdAt'];
+    return Listing(
+      id: d.id,
+      ownerId: '${m['ownerId'] ?? ''}',
+      ownerName: '${m['ownerName'] ?? ''}',
+      title: '${m['title'] ?? ''}',
+      category: '${m['category'] ?? ''}',
+      type: '${m['type'] ?? 'equipment'}',
+      image: _decode(m['imageB64']),
+      description: '${m['description'] ?? ''}',
+      price: rawPrice is num ? rawPrice.toDouble() : 0.0,
+      unit: '${m['unit'] ?? 'ظٹظˆظ…'}',
+      createdAt: ts is Timestamp ? ts.toDate() : null,
+    );
+  }
+
+  static Uint8List? _decode(Object? v) {
+    if (v is! String || v.isEmpty) return null;
+    try {
+      return base64Decode(v);
+    } catch (_) {
+      return null;
+    }
+  }
+}
+
+=== FILE: lib\models\payment_models.dart ===
+import 'package:cloud_firestore/cloud_firestore.dart';
+
+class PaymentInfo {
+  final String instapayAddress;
+  final String walletNumber;
+  final String walletName;
+
+  const PaymentInfo({
+    this.instapayAddress = '',
+    this.walletNumber = '',
+    this.walletName = '',
+  });
+
+  factory PaymentInfo.fromMap(Map<String, dynamic>? m) {
+    String s(Object? v) => v is String ? v.trim() : '';
+
+    final d = m ?? const <String, dynamic>{};
+
+    return PaymentInfo(
+      instapayAddress: s(d['instapayAddress']),
+      walletNumber: s(d['walletNumber']),
+      walletName: s(d['walletName']),
+    );
+  }
+
+  bool get hasInstapay => instapayAddress.isNotEmpty;
+  bool get hasWallet => walletNumber.isNotEmpty;
+  bool get anyMethod => hasInstapay || hasWallet;
+}
+
+class PaymentItem {
+  final String id;
+  final String dealId;
+  final String uid;
+  final String userEmail;
+  final String role;
+  final String method;
+  final String status;
+  final String reference;
+  final String note;
+  final String proofPath;
+  final double amount;
+  final DateTime? createdAt;
+
+  const PaymentItem({
+    required this.id,
+    required this.dealId,
+    required this.uid,
+    required this.userEmail,
+    required this.role,
+    required this.method,
+    required this.status,
+    required this.reference,
+    required this.note,
+    this.proofPath = '',
+    required this.amount,
+    this.createdAt,
+  });
+
+  factory PaymentItem.fromDoc(
+    DocumentSnapshot<Map<String, dynamic>> doc,
+  ) {
+    final m = doc.data() ?? const <String, dynamic>{};
+
+    final cents = m['amountCents'];
+    final amountNum = m['amount'];
+    final ts = m['createdAt'];
+
+    double resolvedAmount = 0;
+
+    if (cents is num) {
+      resolvedAmount = cents / 100;
+    } else if (amountNum is num) {
+      resolvedAmount = amountNum.toDouble();
+    }
+
+    return PaymentItem(
+      id: doc.id,
+      dealId: '${m['dealId'] ?? ''}',
+      uid: '${m['uid'] ?? ''}',
+      userEmail: '${m['userEmail'] ?? ''}',
+      role: '${m['role'] ?? ''}',
+      method: '${m['method'] ?? ''}',
+      status: '${m['status'] ?? ''}',
+      reference: '${m['reference'] ?? ''}',
+      note: '${m['note'] ?? ''}',
+      proofPath: '${m['proofPath'] ?? ''}',
+      amount: resolvedAmount,
+      createdAt: ts is Timestamp ? ts.toDate() : null,
+    );
+  }
+
+  bool get isManual => method == 'instapay' || method == 'wallet';
+
+  bool get canReview =>
+      isManual && (status == 'pending' || status == 'needs_review');
+}
+

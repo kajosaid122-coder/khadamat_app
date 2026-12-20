@@ -1,0 +1,283 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function verified() {
+      return signedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isAdmin() {
+      return verified() && request.auth.token.admin == true;
+    }
+
+    function isString(v, min, max) {
+      return v is string && v.size() >= min && v.size() <= max;
+    }
+
+    function hasContactInfo(t) {
+      return t.matches('[\s\S]*[0-9٠-٩]{6,}[\s\S]*')
+          || t.matches('[\s\S]*@[\s\S]*')
+          || t.lower().matches('[\s\S]*(http|www\.|wa\.me|t\.me)[\s\S]*');
+    }
+
+    function feeOf(p) {
+      let f = math.floor((p * 3 + 50) / 100);
+      return f < 100 ? 100 : f;
+    }
+
+    match /listings/{id} {
+      allow read: if signedIn();
+
+      allow create: if verified()
+        && request.resource.data.keys().hasOnly([
+             'ownerId','ownerName','title','category','type',
+             'description','price','unit','imageB64','createdAt'])
+        && request.resource.data.ownerId == request.auth.uid
+        && isString(request.resource.data.ownerName, 0, 60)
+        && isString(request.resource.data.title, 1, 80)
+        && isString(request.resource.data.description, 0, 1000)
+        && !hasContactInfo(request.resource.data.ownerName)
+        && !hasContactInfo(request.resource.data.title)
+        && !hasContactInfo(request.resource.data.description)
+        && request.resource.data.category in [
+             'تكييف','سباكة','كهرباء','نجارة','بلاط وسيراميك',
+             'أدوات صحية','معدات','أخرى']
+        && request.resource.data.type in ['craftsman','equipment']
+        && request.resource.data.unit in ['يوم','ساعة','مشوار']
+        && request.resource.data.price is number
+        && request.resource.data.price > 0
+        && request.resource.data.price <= 1000000
+        && isString(request.resource.data.imageB64, 100, 210000)
+        && request.resource.data.createdAt == request.time;
+
+      allow update: if verified()
+        && resource.data.ownerId == request.auth.uid
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['title','description','price','unit','category'])
+        && isString(request.resource.data.title, 1, 80)
+        && isString(request.resource.data.description, 0, 1000)
+        && !hasContactInfo(request.resource.data.title)
+        && !hasContactInfo(request.resource.data.description)
+        && request.resource.data.category in [
+             'تكييف','سباكة','كهرباء','نجارة','بلاط وسيراميك',
+             'أدوات صحية','معدات','أخرى']
+        && request.resource.data.unit in ['يوم','ساعة','مشوار']
+        && request.resource.data.price is number
+        && request.resource.data.price > 0
+        && request.resource.data.price <= 1000000;
+
+      allow delete: if signedIn() && resource.data.ownerId == request.auth.uid;
+    }
+
+    match /userContacts/{uid} {
+      allow read: if signedIn() && (request.auth.uid == uid || isAdmin());
+      allow create, update: if verified() && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['phone','updatedAt'])
+        && request.resource.data.phone is string
+        && request.resource.data.phone.matches('^01[0125][0-9]{8}$');
+      allow delete: if false;
+    }
+
+    match /chats/{chatId} {
+      allow read: if signedIn() && request.auth.uid in resource.data.members;
+
+      allow create: if verified()
+        && request.resource.data.keys().hasOnly([
+             'members','listingId','listingTitle','names','last','updatedAt'])
+        && request.resource.data.members.size() == 2
+        && request.auth.uid in request.resource.data.members
+        && isString(request.resource.data.listingId, 1, 100)
+        && exists(/databases/$(database)/documents/listings/$(request.resource.data.listingId))
+        && request.resource.data.members.hasAll([
+             request.auth.uid,
+             get(/databases/$(database)/documents/listings/$(request.resource.data.listingId)).data.ownerId])
+        && get(/databases/$(database)/documents/listings/$(request.resource.data.listingId)).data.ownerId != request.auth.uid
+        && isString(request.resource.data.listingTitle, 0, 80)
+        && request.resource.data.names is map
+        && request.resource.data.names.size() == 2
+        && isString(request.resource.data.names[request.resource.data.members[0]], 0, 60)
+        && isString(request.resource.data.names[request.resource.data.members[1]], 0, 60)
+        && isString(request.resource.data.last, 0, 100)
+        && request.resource.data.updatedAt == request.time;
+
+      allow update: if verified()
+        && request.auth.uid in resource.data.members
+        && request.resource.data.members.toSet() == resource.data.members.toSet()
+        && request.resource.data.listingId == resource.data.listingId
+        && request.resource.data.keys().hasOnly(resource.data.keys())
+        && isString(request.resource.data.listingTitle, 0, 80)
+        && request.resource.data.names is map
+        && request.resource.data.names.size() == 2
+        && isString(request.resource.data.names[request.resource.data.members[0]], 0, 60)
+        && isString(request.resource.data.names[request.resource.data.members[1]], 0, 60)
+        && isString(request.resource.data.last, 0, 100)
+        && request.resource.data.updatedAt == request.time;
+
+      allow delete: if false;
+
+      match /messages/{msgId} {
+        allow read: if signedIn()
+          && request.auth.uid in get(/databases/$(database)/documents/chats/$(chatId)).data.members;
+
+        allow create: if verified()
+          && request.auth.uid in getAfter(/databases/$(database)/documents/chats/$(chatId)).data.members
+          && request.resource.data.keys().hasOnly(['from','text','at'])
+          && request.resource.data.from == request.auth.uid
+          && isString(request.resource.data.text, 1, 1000)
+          && !hasContactInfo(request.resource.data.text)
+          && request.resource.data.at == request.time;
+
+        allow update, delete: if false;
+      }
+    }
+
+    function dealCreateOk(d) {
+      let chat = get(/databases/$(database)/documents/chats/$(d.chatId)).data;
+      let listing = get(/databases/$(database)/documents/listings/$(d.listingId)).data;
+      return d.keys().hasOnly([
+               'chatId','listingId','listingTitle','sellerId','buyerId',
+               'sellerName','buyerName','participants','proposedBy','priceCents',
+               'rate','sellerFeeCents','buyerFeeCents','sellerFeePaid',
+               'buyerFeePaid','sellerPending','buyerPending','status','createdAt'])
+          && d.status == 'proposed'
+          && d.proposedBy == request.auth.uid
+          && chat.listingId == d.listingId
+          && d.sellerId == listing.ownerId
+          && d.buyerId != d.sellerId
+          && chat.members.size() == 2
+          && chat.members.hasAll([d.sellerId, d.buyerId])
+          && d.participants.size() == 2
+          && d.participants.hasAll([d.sellerId, d.buyerId])
+          && request.auth.uid in d.participants
+          && isString(d.listingTitle, 0, 80)
+          && isString(d.sellerName, 0, 60)
+          && isString(d.buyerName, 0, 60)
+          && d.priceCents is int
+          && d.priceCents > 0
+          && d.priceCents <= 100000000
+          && d.rate == 0.03
+          && d.sellerFeeCents == feeOf(d.priceCents)
+          && d.buyerFeeCents == feeOf(d.priceCents)
+          && d.sellerFeePaid == false
+          && d.buyerFeePaid == false
+          && d.sellerPending == false
+          && d.buyerPending == false
+          && d.createdAt == request.time;
+    }
+
+    function dealRespondOk() {
+      let b = request.resource.data;
+      let a = resource.data;
+      return request.auth.uid in a.participants
+          && a.status == 'proposed'
+          && a.proposedBy != request.auth.uid
+          && b.diff(a).affectedKeys().hasOnly(['status','respondedAt'])
+          && (b.status == 'accepted' || b.status == 'declined')
+          && b.respondedAt == request.time;
+    }
+
+    function dealPendingOk() {
+      let b = request.resource.data;
+      let a = resource.data;
+      return a.status == 'accepted'
+          && (
+            (request.auth.uid == a.buyerId
+              && a.buyerFeePaid == false && a.buyerPending == false
+              && b.diff(a).affectedKeys().hasOnly(['buyerPending'])
+              && b.buyerPending == true)
+            ||
+            (request.auth.uid == a.sellerId
+              && a.sellerFeePaid == false && a.sellerPending == false
+              && b.diff(a).affectedKeys().hasOnly(['sellerPending'])
+              && b.sellerPending == true)
+          );
+    }
+
+    match /deals/{dealId} {
+      allow read: if signedIn()
+        && (request.auth.uid in resource.data.participants || isAdmin());
+      allow create: if verified() && dealCreateOk(request.resource.data);
+      allow update: if isAdmin()
+        || (verified() && (dealRespondOk() || dealPendingOk()));
+      allow delete: if false;
+    }
+
+    function paymentCreateOk(p) {
+      let deal = get(/databases/$(database)/documents/deals/$(p.dealId)).data;
+      return p.keys().hasOnly([
+               'dealId','role','uid','userEmail','method','amountCents',
+               'reference','status','createdAt'])
+          && p.uid == request.auth.uid
+          && p.status == 'pending'
+          && p.method in ['instapay','wallet']
+          && isString(p.userEmail, 0, 120)
+          && p.reference is string
+          && p.reference.matches('^[A-Z0-9]{6,40}$')
+          && deal.status == 'accepted'
+          && (
+            (p.role == 'buyer' && deal.buyerId == request.auth.uid
+              && deal.buyerFeePaid == false && deal.buyerPending == false
+              && p.amountCents == deal.buyerFeeCents)
+            ||
+            (p.role == 'seller' && deal.sellerId == request.auth.uid
+              && deal.sellerFeePaid == false && deal.sellerPending == false
+              && p.amountCents == deal.sellerFeeCents)
+          )
+          && p.createdAt == request.time;
+    }
+
+    match /payments/{id} {
+      allow read: if signedIn()
+        && (resource.data.uid == request.auth.uid || isAdmin());
+      allow create: if verified() && paymentCreateOk(request.resource.data);
+      allow update: if isAdmin();
+      allow delete: if false;
+    }
+
+    match /transferRefs/{ref} {
+      allow read: if isAdmin();
+      allow create: if verified()
+        && request.resource.data.keys().hasOnly(['paymentId','uid','at'])
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.at == request.time
+        && getAfter(/databases/$(database)/documents/payments/$(request.resource.data.paymentId)).data.reference == ref
+        && getAfter(/databases/$(database)/documents/payments/$(request.resource.data.paymentId)).data.uid == request.auth.uid;
+      allow update: if false;
+      allow delete: if isAdmin();
+    }
+
+    match /paymentProofs/{paymentId} {
+      allow read: if signedIn()
+        && (resource.data.uid == request.auth.uid || isAdmin());
+      allow create: if verified()
+        && request.resource.data.keys().hasOnly(['uid','data','at'])
+        && request.resource.data.uid == request.auth.uid
+        && isString(request.resource.data.data, 1000, 420000)
+        && request.resource.data.at == request.time
+        && getAfter(/databases/$(database)/documents/payments/$(paymentId)).data.uid == request.auth.uid;
+      allow update, delete: if false;
+    }
+
+    match /appConfig/{doc} {
+      allow read: if signedIn();
+      allow write: if isAdmin();
+    }
+
+    match /commissions/{id} {
+      allow read, write: if isAdmin();
+    }
+
+    match /stats/{id} {
+      allow read, write: if isAdmin();
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
